@@ -11,7 +11,10 @@ OBS over obs-websocket v5 and sits on a spare monitor.
   **Auto-follow** switches the capture to whichever deck app you bring to
   the front.
 - **Audio + cam**: mute the mic and game audio (with live meters) and hide
-  the webcam in every scene at once.
+  the webcam in every scene at once. Turn the webcam's background removal
+  ([obs-backgroundremoval](https://github.com/royshil/obs-backgroundremoval)
+  filter, named `Background Removal`) on or off; the tile only appears when
+  the webcam has that filter.
 - **Broadcast**: Go live, End stream and Record are press-and-hold. Panic
   cuts to BRB and mutes the mic.
 - **Overlay text**: edit the topic, now building, now playing, next stream
@@ -26,6 +29,7 @@ OBS over obs-websocket v5 and sits on a spare monitor.
 | ⌃⌥⌘M | Mute / unmute mic |
 | ⌃⌥⌘P | Panic |
 | ⌃⌥⌘F | Toggle auto-follow |
+| ⌃⌥⌘B | Toggle background removal |
 
 ## Build and run
 

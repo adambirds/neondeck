@@ -28,6 +28,7 @@ import Testing
         #expect(s.autoFollow)
         #expect(s.apps == [CaptureApp(bundleID: "a.b", name: "AB")])
         #expect(s.codingScene == "CAGWA | Coding")
+        #expect(s.backgroundFilter == "Background Removal")
     }
 
     @Test func overlayCleanedDropsBlankTickerLines() {
@@ -90,8 +91,9 @@ import Testing
 @Suite struct HotkeyTests {
     @Test func defaultsCoverScenesAppsAndControls() {
         let d = HotkeyBinding.defaults(sceneCount: 6, appCount: 3)
-        #expect(d.count == 6 + 3 + 4)
+        #expect(d.count == 6 + 3 + 5)
         #expect(Set(d.compactMap(\.combo)).count == d.count)  // no clashes
+        #expect(d.first { $0.action == .toggleBackgroundRemoval }?.combo?.displayString == "⌃⌥⌘B")
         #expect(d.first?.combo?.displayString == "⌃⌥⌘1")
         #expect(d.first { $0.action == .app(0) }?.combo?.displayString == "⌃⌥1")
         #expect(d.first { $0.action == .desktop }?.combo?.displayString == "⌃⌥0")
@@ -105,7 +107,14 @@ import Testing
         #expect(merged.first { $0.action == .panic }?.combo == custom)
         #expect(merged.first { $0.action == .scene(0) }?.combo == nil)  // user cleared it
         #expect(merged.first { $0.action == .scene(1) }?.combo?.displayString == "⌃⌥⌘2")
-        #expect(merged.count == 2 + 1 + 4)
+        #expect(merged.count == 2 + 1 + 5)
+    }
+
+    @Test func mergeAddsBackgroundRemovalToOlderSavedHotkeys() {
+        // Hotkeys saved before the background removal action existed.
+        let saved = HotkeyBinding.defaults(sceneCount: 6, appCount: 3).filter { $0.action != .toggleBackgroundRemoval }
+        let merged = HotkeyBinding.merge(saved: saved, sceneCount: 6, appCount: 3)
+        #expect(merged.first { $0.action == .toggleBackgroundRemoval }?.combo?.displayString == "⌃⌥⌘B")
     }
 
     @Test func mergeDoesNotReuseATakenCombo() {

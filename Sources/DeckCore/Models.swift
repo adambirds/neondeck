@@ -46,6 +46,8 @@ public struct DeckSettings: Codable, Sendable, Equatable {
     public var micInput = "Mic/Aux"
     public var gameAudioInput = "PS5 Audio"
     public var webcamSource = "Webcam"
+    /// The background removal filter on the webcam (obs-backgroundremoval).
+    public var backgroundFilter = "Background Removal"
     /// The full-display capture used for "Full desktop".
     public var desktopSource = "Main Display"
     /// Where app window captures sit, inside the Coding overlay's screen frame.
@@ -92,6 +94,7 @@ public struct DeckSettings: Codable, Sendable, Equatable {
         micInput = try c.decodeIfPresent(String.self, forKey: .micInput) ?? d.micInput
         gameAudioInput = try c.decodeIfPresent(String.self, forKey: .gameAudioInput) ?? d.gameAudioInput
         webcamSource = try c.decodeIfPresent(String.self, forKey: .webcamSource) ?? d.webcamSource
+        backgroundFilter = try c.decodeIfPresent(String.self, forKey: .backgroundFilter) ?? d.backgroundFilter
         desktopSource = try c.decodeIfPresent(String.self, forKey: .desktopSource) ?? d.desktopSource
         captureFrame = try c.decodeIfPresent(CanvasRect.self, forKey: .captureFrame) ?? d.captureFrame
         apps = try c.decodeIfPresent([CaptureApp].self, forKey: .apps) ?? d.apps

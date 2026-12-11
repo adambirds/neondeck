@@ -256,6 +256,7 @@ struct SourcesSettingsView: View {
                 TextField("Mic input", text: $draft.micInput)
                 TextField("Game audio input", text: $draft.gameAudioInput)
                 TextField("Webcam source", text: $draft.webcamSource)
+                TextField("Webcam background removal filter", text: $draft.backgroundFilter)
                 TextField("Full desktop capture", text: $draft.desktopSource)
             } header: {
                 Text("Sources")
@@ -271,6 +272,7 @@ struct SourcesSettingsView: View {
                     s.micInput = draft.micInput
                     s.gameAudioInput = draft.gameAudioInput
                     s.webcamSource = draft.webcamSource
+                    s.backgroundFilter = draft.backgroundFilter
                     s.desktopSource = draft.desktopSource
                     store.updateSettings(s)
                 }

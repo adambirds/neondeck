@@ -50,6 +50,9 @@ public final class DeckStore {
     public private(set) var micLevel = 0.0
     public private(set) var gameLevel = 0.0
     public private(set) var webcamOn = false
+    /// Whether the webcam has the background removal filter at all.
+    public private(set) var backgroundRemovalAvailable = false
+    public private(set) var backgroundRemovalOn = false
     public private(set) var stream = OutputStatus()
     public private(set) var record = OutputStatus()
     public private(set) var currentView: ViewTarget?
@@ -162,6 +165,7 @@ public final class DeckStore {
             applySceneList(list["scenes"] ?? [])
             programScene = list["currentProgramSceneName"]?.string
             await refreshMutes()
+            await refreshBackgroundFilter()
             try await loadAllItems()
             mergeHotkeys()
             await pollOutputs()
@@ -177,6 +181,14 @@ public final class DeckStore {
         if let r = try? await obs.request("GetInputMute", ["inputName": .string(settings.gameAudioInput)]) {
             gameAudioMuted = r["inputMuted"]?.bool ?? false
         }
+    }
+
+    private func refreshBackgroundFilter() async {
+        let r = try? await obs.request(
+            "GetSourceFilter",
+            ["sourceName": .string(settings.webcamSource), "filterName": .string(settings.backgroundFilter)])
+        backgroundRemovalAvailable = r != nil
+        backgroundRemovalOn = r?["filterEnabled"]?.bool ?? false
     }
 
     private func applySceneList(_ list: JSON) {
@@ -268,6 +280,14 @@ public final class DeckStore {
                 try? await loadItems(scene)
                 recomputeDerived()
             }
+        case "SourceFilterEnableStateChanged":
+            if d["sourceName"]?.string == settings.webcamSource, d["filterName"]?.string == settings.backgroundFilter {
+                backgroundRemovalOn = d["filterEnabled"]?.bool ?? false
+            }
+        case "SourceFilterCreated", "SourceFilterRemoved", "SourceFilterNameChanged":
+            if d["sourceName"]?.string == settings.webcamSource {
+                Task { await refreshBackgroundFilter() }
+            }
         case "CustomEvent":
             handleRelay(d)
         case "ExitStarted":
@@ -331,6 +351,24 @@ public final class DeckStore {
         }
     }
 
+    /// Turns the webcam's background removal filter on or off.
+    public func toggleBackgroundRemoval() {
+        guard backgroundRemovalAvailable else {
+            show("\(settings.webcamSource) has no \"\(settings.backgroundFilter)\" filter", isError: true)
+            return
+        }
+        let on = !backgroundRemovalOn
+        run {
+            try await self.obs.request(
+                "SetSourceFilterEnabled",
+                [
+                    "sourceName": .string(self.settings.webcamSource),
+                    "filterName": .string(self.settings.backgroundFilter), "filterEnabled": .bool(on),
+                ])
+            self.show(on ? "Background removal on" : "Background removal off")
+        }
+    }
+
     public func setStreaming(_ on: Bool) {
         run { try await self.obs.request(on ? "StartStream" : "StopStream") }
     }
@@ -389,6 +427,7 @@ public final class DeckStore {
         case .toggleMic: toggleMic()
         case .panic: panic()
         case .toggleAutoFollow: toggleAutoFollow()
+        case .toggleBackgroundRemoval: toggleBackgroundRemoval()
         }
     }
 
@@ -517,6 +556,9 @@ public final class DeckStore {
         } else {
             recomputeDerived()
             mergeHotkeys()
+            if old.webcamSource != new.webcamSource || old.backgroundFilter != new.backgroundFilter {
+                Task { await refreshBackgroundFilter() }
+            }
         }
     }
 
@@ -568,6 +610,7 @@ public final class DeckStore {
         case .toggleMic: return "Mute / unmute mic"
         case .panic: return "Panic (BRB + mute)"
         case .toggleAutoFollow: return "Toggle auto-follow"
+        case .toggleBackgroundRemoval: return "Toggle background removal"
         }
     }
 
