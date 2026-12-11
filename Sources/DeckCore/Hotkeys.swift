@@ -10,6 +10,7 @@ public enum HotkeyAction: Codable, Sendable, Hashable, Identifiable {
     case toggleMic
     case panic
     case toggleAutoFollow
+    case toggleBackgroundRemoval
 
     public var id: String {
         switch self {
@@ -19,6 +20,7 @@ public enum HotkeyAction: Codable, Sendable, Hashable, Identifiable {
         case .toggleMic: return "mic"
         case .panic: return "panic"
         case .toggleAutoFollow: return "follow"
+        case .toggleBackgroundRemoval: return "bgremoval"
         }
     }
 }
@@ -83,7 +85,8 @@ public struct HotkeyBinding: Codable, Sendable, Hashable, Identifiable {
     }
 
     /// Defaults: ⌃⌥⌘1–9 for scenes, ⌃⌥1–9 for apps, ⌃⌥0 for the full
-    /// desktop, and ⌃⌥⌘ M / P / F for mic, panic and auto-follow.
+    /// desktop, and ⌃⌥⌘ M / P / F / B for mic, panic, auto-follow and
+    /// background removal.
     public static func defaults(sceneCount: Int, appCount: Int) -> [HotkeyBinding] {
         let hyper = KeyCombo.control | KeyCombo.option | KeyCombo.command
         let ctrlOpt = KeyCombo.control | KeyCombo.option
@@ -98,6 +101,7 @@ public struct HotkeyBinding: Codable, Sendable, Hashable, Identifiable {
         out.append(HotkeyBinding(action: .toggleMic, combo: KeyCombo(keyCode: 46, modifiers: hyper)))
         out.append(HotkeyBinding(action: .panic, combo: KeyCombo(keyCode: 35, modifiers: hyper)))
         out.append(HotkeyBinding(action: .toggleAutoFollow, combo: KeyCombo(keyCode: 3, modifiers: hyper)))
+        out.append(HotkeyBinding(action: .toggleBackgroundRemoval, combo: KeyCombo(keyCode: 11, modifiers: hyper)))
         return out
     }
 

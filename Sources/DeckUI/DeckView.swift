@@ -196,6 +196,15 @@ public struct DeckView: View {
                     icon: .symbol(store.webcamOn ? "web.camera.fill" : "video.slash.fill"),
                     accent: store.webcamOn ? Neon.cyan : Neon.red, active: !store.webcamOn, height: 104,
                     action: store.toggleWebcam)
+                if store.backgroundRemovalAvailable {
+                    NeonTile(
+                        title: store.backgroundRemovalOn ? "BG removed" : "BG shown",
+                        icon: .symbol(store.backgroundRemovalOn ? "person.and.background.dotted" : "photo"),
+                        accent: Neon.cyan, active: store.backgroundRemovalOn, hint: hint(.toggleBackgroundRemoval),
+                        height: 104, action: store.toggleBackgroundRemoval
+                    )
+                    .help("Turn the webcam's background removal on or off")
+                }
             }
         }
         .frame(maxWidth: .infinity)
