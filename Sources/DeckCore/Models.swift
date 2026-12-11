@@ -1,0 +1,199 @@
+import Foundation
+import OBSKit
+
+/// An app whose front window can be shown in the Coding scene.
+public struct CaptureApp: Codable, Sendable, Hashable, Identifiable {
+    public var bundleID: String
+    public var name: String
+
+    public var id: String { bundleID }
+
+    public init(bundleID: String, name: String) {
+        self.bundleID = bundleID
+        self.name = name
+    }
+
+    /// The OBS input NeonDeck creates and manages for this app.
+    public var inputName: String { "Cap \(name)" }
+}
+
+/// What the Coding scene's screen area shows.
+public enum ViewTarget: Codable, Sendable, Hashable {
+    case desktop
+    case app(bundleID: String)
+}
+
+/// A rectangle on the 1920x1080 OBS canvas.
+public struct CanvasRect: Codable, Sendable, Hashable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct DeckSettings: Codable, Sendable, Equatable {
+    /// Only scenes whose names start with this appear on the deck.
+    public var scenePrefix = "CAGWA | "
+    public var codingScene = "CAGWA | Coding"
+    public var brbScene = "CAGWA | BRB"
+    public var micInput = "Mic/Aux"
+    public var gameAudioInput = "PS5 Audio"
+    public var webcamSource = "Webcam"
+    /// The full-display capture used for "Full desktop".
+    public var desktopSource = "Main Display"
+    /// Where app window captures sit, inside the Coding overlay's screen frame.
+    public var captureFrame = CanvasRect(x: 24, y: 56, width: 1472, height: 796)
+    public var apps: [CaptureApp] = [
+        CaptureApp(bundleID: "com.microsoft.VSCode", name: "VS Code"),
+        CaptureApp(bundleID: "com.googlecode.iterm2", name: "iTerm2"),
+        CaptureApp(bundleID: "com.microsoft.edgemac", name: "Edge"),
+    ]
+    /// Follow the focused app: switching to a listed app changes the capture.
+    public var autoFollow = false
+    /// Picking an app on the deck also switches to the Coding scene.
+    public var appButtonsSwitchScene = true
+    public var floatOnTop = false
+
+    public init() {}
+
+    public func displayName(forScene scene: String) -> String {
+        scene.hasPrefix(scenePrefix) ? String(scene.dropFirst(scenePrefix.count)) : scene
+    }
+
+    /// Capture inputs NeonDeck shows and hides in the Coding scene.
+    public var captureSources: [String] { [desktopSource] + apps.map(\.inputName) }
+
+    public func source(for target: ViewTarget) -> String? {
+        switch target {
+        case .desktop: return desktopSource
+        case .app(let bundleID): return apps.first { $0.bundleID == bundleID }?.inputName
+        }
+    }
+
+    public func target(forSource source: String) -> ViewTarget? {
+        if source == desktopSource { return .desktop }
+        return apps.first { $0.inputName == source }.map { .app(bundleID: $0.bundleID) }
+    }
+
+    // Decode field by field so settings saved by an older build keep working.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = DeckSettings()
+        scenePrefix = try c.decodeIfPresent(String.self, forKey: .scenePrefix) ?? d.scenePrefix
+        codingScene = try c.decodeIfPresent(String.self, forKey: .codingScene) ?? d.codingScene
+        brbScene = try c.decodeIfPresent(String.self, forKey: .brbScene) ?? d.brbScene
+        micInput = try c.decodeIfPresent(String.self, forKey: .micInput) ?? d.micInput
+        gameAudioInput = try c.decodeIfPresent(String.self, forKey: .gameAudioInput) ?? d.gameAudioInput
+        webcamSource = try c.decodeIfPresent(String.self, forKey: .webcamSource) ?? d.webcamSource
+        desktopSource = try c.decodeIfPresent(String.self, forKey: .desktopSource) ?? d.desktopSource
+        captureFrame = try c.decodeIfPresent(CanvasRect.self, forKey: .captureFrame) ?? d.captureFrame
+        apps = try c.decodeIfPresent([CaptureApp].self, forKey: .apps) ?? d.apps
+        autoFollow = try c.decodeIfPresent(Bool.self, forKey: .autoFollow) ?? d.autoFollow
+        appButtonsSwitchScene =
+            try c.decodeIfPresent(Bool.self, forKey: .appButtonsSwitchScene) ?? d.appButtonsSwitchScene
+        floatOnTop = try c.decodeIfPresent(Bool.self, forKey: .floatOnTop) ?? d.floatOnTop
+    }
+}
+
+/// The live text the overlays show. Field names match the overlays' config.js.
+public struct OverlayState: Codable, Sendable, Equatable {
+    public var topic = "Code, games & good vibes"
+    public var nowBuilding = "Something awesome"
+    public var nowPlaying = ""
+    public var nextStream = ""
+    public var ticker = [
+        "Welcome in! Grab a drink and say hi in chat",
+        "Enjoying the stream? Hit follow so you never miss one",
+        "Coding & gaming, live on Twitch",
+        "Questions about the code? Drop them in chat",
+        "twitch.tv/codingandgamingwithadam",
+    ]
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = OverlayState()
+        topic = try c.decodeIfPresent(String.self, forKey: .topic) ?? d.topic
+        nowBuilding = try c.decodeIfPresent(String.self, forKey: .nowBuilding) ?? d.nowBuilding
+        nowPlaying = try c.decodeIfPresent(String.self, forKey: .nowPlaying) ?? d.nowPlaying
+        nextStream = try c.decodeIfPresent(String.self, forKey: .nextStream) ?? d.nextStream
+        ticker = try c.decodeIfPresent([String].self, forKey: .ticker) ?? d.ticker
+    }
+
+    /// The ticker without blank lines, as the overlays should show it.
+    public var cleaned: OverlayState {
+        var copy = self
+        copy.ticker = ticker.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return copy
+    }
+}
+
+/// Status of the stream or recording output.
+public struct OutputStatus: Sendable, Equatable {
+    public var active = false
+    public var timecode = "00:00:00"
+    public var skippedFrames = 0
+    public var totalFrames = 0
+    public var congestion = 0.0
+
+    public init() {}
+
+    public init(active: Bool, timecode: String, skippedFrames: Int = 0, totalFrames: Int = 0, congestion: Double = 0) {
+        self.active = active
+        self.timecode = timecode
+        self.skippedFrames = skippedFrames
+        self.totalFrames = totalFrames
+        self.congestion = congestion
+    }
+
+    /// Percentage of frames dropped, for the warning badge.
+    public var droppedPercent: Double {
+        totalFrames > 0 ? Double(skippedFrames) / Double(totalFrames) * 100 : 0
+    }
+}
+
+/// Commands relayed between NeonDeck instances through OBS's CustomEvent,
+/// so a deck without window access (an iPad) can ask the Mac to act.
+public enum DeckCommand: Codable, Sendable, Equatable {
+    case switchView(ViewTarget, switchScene: Bool)
+    case setOverlay(OverlayState)
+}
+
+public struct DeckEnvelope: Codable, Sendable, Equatable {
+    public static let marker = "neondeck/1"
+
+    public var app: String
+    public var sender: String
+    public var command: DeckCommand
+
+    public init(sender: String, command: DeckCommand) {
+        self.app = Self.marker
+        self.sender = sender
+        self.command = command
+    }
+
+    /// Reads a CustomEvent payload; nil when it isn't a NeonDeck message.
+    public static func decode(_ eventData: JSON) -> DeckEnvelope? {
+        guard eventData["app"]?.string == marker else { return nil }
+        return try? eventData.decode(as: DeckEnvelope.self)
+    }
+}
+
+public struct DeckNotice: Sendable, Equatable, Identifiable {
+    public let id = UUID()
+    public let text: String
+    public let isError: Bool
+
+    public init(_ text: String, isError: Bool = false) {
+        self.text = text
+        self.isError = isError
+    }
+}

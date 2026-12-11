@@ -1,0 +1,109 @@
+#if os(macOS)
+import DeckCore
+import Foundation
+import Network
+import OBSKit
+
+/// A tiny WebSocket server on 127.0.0.1 that pushes overlay text to the OBS
+/// browser sources, so edits show up live without refreshing the pages.
+/// It only sends; anything clients send is ignored.
+@MainActor
+public final class OverlayServer: OverlayPublishing {
+    public static let defaultPort: UInt16 = 4466
+
+    public private(set) var clientCount = 0
+    public var onClientCountChange: ((Int) -> Void)?
+
+    private let port: UInt16
+    private var listener: NWListener?
+    private var clients: [ObjectIdentifier: NWConnection] = [:]
+    private var latest: Data?
+
+    public init(port: UInt16 = OverlayServer.defaultPort) {
+        self.port = port
+    }
+
+    public func start() throws {
+        let params = NWParameters.tcp
+        let ws = NWProtocolWebSocket.Options()
+        ws.autoReplyPing = true
+        params.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
+        params.allowLocalEndpointReuse = true
+        // Loopback only: nothing off this Mac can connect.
+        params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!)
+        let listener = try NWListener(using: params)
+        listener.newConnectionHandler = { [weak self] connection in
+            MainActor.assumeIsolated { self?.accept(connection) }
+        }
+        listener.start(queue: .main)
+        self.listener = listener
+    }
+
+    public func stop() {
+        listener?.cancel()
+        listener = nil
+        for c in clients.values { c.cancel() }
+        clients = [:]
+        updateCount()
+    }
+
+    public func publish(_ state: OverlayState) {
+        guard let data = try? JSONEncoder().encode(OverlayMessage(data: state)) else { return }
+        latest = data
+        for c in clients.values { send(data, to: c) }
+    }
+
+    private func accept(_ connection: NWConnection) {
+        let key = ObjectIdentifier(connection)
+        clients[key] = connection
+        updateCount()
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            MainActor.assumeIsolated {
+                guard let self, let connection else { return }
+                switch state {
+                case .ready:
+                    if let latest = self.latest { self.send(latest, to: connection) }
+                case .failed, .cancelled:
+                    self.clients.removeValue(forKey: key)
+                    self.updateCount()
+                default:
+                    break
+                }
+            }
+        }
+        connection.start(queue: .main)
+        drain(connection)
+    }
+
+    /// Reads (and drops) incoming frames so close frames are processed.
+    private func drain(_ connection: NWConnection) {
+        connection.receiveMessage { [weak self, weak connection] _, _, _, error in
+            MainActor.assumeIsolated {
+                guard let self, let connection else { return }
+                if error != nil {
+                    connection.cancel()
+                } else {
+                    self.drain(connection)
+                }
+            }
+        }
+    }
+
+    private func send(_ data: Data, to connection: NWConnection) {
+        let meta = NWProtocolWebSocket.Metadata(opcode: .text)
+        let context = NWConnection.ContentContext(identifier: "overlay", metadata: [meta])
+        connection.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
+    }
+
+    private func updateCount() {
+        clientCount = clients.count
+        onClientCountChange?(clientCount)
+    }
+}
+
+/// What the overlay pages receive: {"type":"overlay","data":{...}}.
+struct OverlayMessage: Encodable {
+    let type = "overlay"
+    let data: OverlayState
+}
+#endif

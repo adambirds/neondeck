@@ -1,0 +1,224 @@
+import DeckCore
+import OBSKit
+import SwiftUI
+
+/// The whole deck: header, scene grid, coding view, audio, broadcast
+/// controls and the overlay text editor.
+public struct DeckView: View {
+    @Bindable var store: DeckStore
+    let appIcon: (String) -> Image?
+    let showHotkeys: Bool
+
+    @State private var tab = Tab.deck
+
+    enum Tab: String, CaseIterable {
+        case deck = "Deck"
+        case overlay = "Overlay text"
+    }
+
+    public init(store: DeckStore, appIcon: @escaping (String) -> Image? = { _ in nil }, showHotkeys: Bool = true) {
+        self.store = store
+        self.appIcon = appIcon
+        self.showHotkeys = showHotkeys
+    }
+
+    public var body: some View {
+        ZStack(alignment: .bottom) {
+            NeonBackdrop()
+            VStack(spacing: 18) {
+                header
+                if tab == .deck {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 22) {
+                            scenesSection
+                            codingSection
+                            HStack(alignment: .top, spacing: 22) {
+                                audioSection
+                                broadcastSection
+                            }
+                        }
+                        .padding(.bottom, 8)
+                    }
+                    .scrollIndicators(.never)
+                    .disabled(!store.connection.isConnected)
+                    .opacity(store.connection.isConnected ? 1 : 0.35)
+                    .overlay { if !store.connection.isConnected { connectionPanel } }
+                } else {
+                    OverlayEditorView(store: store)
+                }
+            }
+            .padding(20)
+            if let notice = store.notice {
+                Text(notice.text)
+                    .font(Neon.body(13, weight: .bold))
+                    .foregroundStyle(notice.isError ? Color.white : Color.black)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(ChamferShape(cut: 8).fill(notice.isError ? Neon.red : Neon.cyan))
+                    .shadow(color: (notice.isError ? Neon.red : Neon.cyan).opacity(0.7), radius: 12)
+                    .padding(.bottom, 18)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .id(notice.id)
+            }
+        }
+        .animation(.spring(duration: 0.3), value: store.notice)
+        .preferredColorScheme(.dark)
+    }
+
+    // MARK: - Header
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            HStack(spacing: 0) {
+                Text("NEON").foregroundStyle(Neon.cyan).shadow(color: Neon.cyan, radius: 8)
+                Text("DECK").foregroundStyle(Neon.magenta).shadow(color: Neon.magenta, radius: 8)
+            }
+            .font(Neon.display(24, weight: .black))
+            .tracking(2)
+
+            connectionChip
+            if store.stream.active {
+                StatusChip(text: "LIVE \(store.stream.timecode)", color: Neon.red, pulsing: true)
+            }
+            if store.record.active {
+                StatusChip(text: "REC \(store.record.timecode)", color: Neon.magenta, pulsing: true)
+            }
+            if store.stream.active && store.stream.droppedPercent >= 1 {
+                StatusChip(text: String(format: "DROPPED %.1f%%", store.stream.droppedPercent), color: Neon.yellow)
+            }
+            Spacer()
+            Picker("", selection: $tab) {
+                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 220)
+        }
+    }
+
+    private var connectionChip: some View {
+        switch store.connection {
+        case .connected: return StatusChip(text: "OBS", color: Neon.green)
+        case .connecting: return StatusChip(text: "CONNECTING", color: Neon.yellow, pulsing: true)
+        case .disconnected, .failed: return StatusChip(text: "OFFLINE", color: Neon.red)
+        }
+    }
+
+    private var connectionPanel: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "bolt.horizontal.circle").font(.system(size: 40)).foregroundStyle(Neon.yellow)
+            Text("WAITING FOR OBS").font(Neon.display(16, weight: .heavy)).tracking(2)
+            if case .failed(let message) = store.connection {
+                Text(message).font(Neon.body(13)).foregroundStyle(Neon.dim).multilineTextAlignment(.center)
+            }
+            Text("Retrying every few seconds.").font(Neon.mono(11)).foregroundStyle(Neon.dim)
+            Button("Retry now") { store.reconnect() }
+                .buttonStyle(.borderedProminent)
+                .tint(Neon.cyan)
+        }
+        .padding(28)
+        .background(ChamferShape().fill(Neon.panel))
+        .overlay(ChamferShape().stroke(Neon.yellow.opacity(0.6), lineWidth: 1.5))
+    }
+
+    // MARK: - Sections
+
+    private func hint(_ action: HotkeyAction) -> String? {
+        guard showHotkeys else { return nil }
+        return store.hotkeys.first { $0.action == action }?.combo?.displayString
+    }
+
+    private var scenesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "SCENES", accent: Neon.cyan)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12)], spacing: 12) {
+                ForEach(Array(store.scenes.enumerated()), id: \.element) { i, scene in
+                    let name = store.settings.displayName(forScene: scene)
+                    NeonTile(
+                        title: name, icon: .symbol(DeckFormat.symbol(forScene: name)),
+                        accent: Neon.cycle[i % Neon.cycle.count], active: store.programScene == scene,
+                        hint: hint(.scene(i))
+                    ) { store.selectScene(scene) }
+                }
+            }
+        }
+    }
+
+    private var codingSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(
+                title: "CODING VIEW", accent: Neon.magenta,
+                trailing: AnyView(
+                    Toggle(isOn: Binding(get: { store.settings.autoFollow }, set: { _ in store.toggleAutoFollow() })) {
+                        Text("AUTO-FOLLOW" + (hint(.toggleAutoFollow).map { "  \($0)" } ?? ""))
+                            .font(Neon.mono(11, weight: .bold))
+                            .foregroundStyle(store.settings.autoFollow ? Neon.magenta : Neon.dim)
+                    }
+                    .toggleStyle(.switch)
+                    .tint(Neon.magenta)
+                    .controlSize(.small)
+                    .help("Show whichever deck app you switch to")))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12)], spacing: 12) {
+                ForEach(Array(store.settings.apps.enumerated()), id: \.element.id) { i, app in
+                    let target = ViewTarget.app(bundleID: app.bundleID)
+                    NeonTile(
+                        title: app.name, icon: appIcon(app.bundleID).map(TileIcon.image) ?? .symbol("macwindow"),
+                        accent: Neon.magenta, active: store.currentView == target, busy: store.busyView == target,
+                        hint: hint(.app(i))
+                    ) { store.selectView(target) }
+                }
+                NeonTile(
+                    title: "Full desktop", icon: .symbol("display"), accent: Neon.violet,
+                    active: store.currentView == .desktop, busy: store.busyView == .desktop, hint: hint(.desktop)
+                ) { store.selectView(.desktop) }
+            }
+        }
+    }
+
+    private var audioSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "AUDIO + CAM", accent: Neon.green)
+            HStack(spacing: 12) {
+                NeonTile(
+                    title: store.micMuted ? "Mic muted" : "Mic",
+                    icon: .symbol(store.micMuted ? "mic.slash.fill" : "mic.fill"),
+                    accent: store.micMuted ? Neon.red : Neon.green, active: store.micMuted, hint: hint(.toggleMic),
+                    height: 104, action: store.toggleMic
+                ) { MeterBar(level: store.micLevel, muted: store.micMuted).padding(.horizontal, 6) }
+                NeonTile(
+                    title: store.gameAudioMuted ? "Game muted" : "Game audio",
+                    icon: .symbol(store.gameAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"),
+                    accent: store.gameAudioMuted ? Neon.red : Neon.green, active: store.gameAudioMuted, height: 104,
+                    action: store.toggleGameAudio
+                ) { MeterBar(level: store.gameLevel, muted: store.gameAudioMuted).padding(.horizontal, 6) }
+                NeonTile(
+                    title: store.webcamOn ? "Webcam" : "Cam off",
+                    icon: .symbol(store.webcamOn ? "web.camera.fill" : "video.slash.fill"),
+                    accent: store.webcamOn ? Neon.cyan : Neon.red, active: !store.webcamOn, height: 104,
+                    action: store.toggleWebcam)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var broadcastSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "BROADCAST", accent: Neon.red)
+            HoldButton(
+                title: store.stream.active ? "End stream" : "Go live",
+                subtitle: store.stream.active ? "Live for \(store.stream.timecode). Hold to stop." : "Hold to start streaming",
+                symbol: "dot.radiowaves.left.and.right", accent: Neon.red, active: store.stream.active
+            ) { store.setStreaming(!store.stream.active) }
+            HoldButton(
+                title: store.record.active ? "Stop recording" : "Record",
+                subtitle: store.record.active ? "Recording \(store.record.timecode)" : "Hold to start recording",
+                symbol: "record.circle", accent: Neon.magenta, active: store.record.active
+            ) { store.setRecording(!store.record.active) }
+            NeonTile(
+                title: "Panic", icon: .symbol("exclamationmark.octagon.fill"), accent: Neon.yellow,
+                hint: hint(.panic), height: 64, action: store.panic)
+            .help("Cut to BRB and mute the mic")
+        }
+        .frame(maxWidth: .infinity)
+    }
+}

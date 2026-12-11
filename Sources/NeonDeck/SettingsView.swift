@@ -1,0 +1,287 @@
+import AppKit
+import DeckCore
+import MacSupport
+import SwiftUI
+
+struct SettingsView: View {
+    let model: AppModel
+
+    var body: some View {
+        TabView {
+            ConnectionSettingsView(model: model)
+                .tabItem { Label("Connection", systemImage: "bolt.horizontal") }
+            AppsSettingsView(store: model.store)
+                .tabItem { Label("Apps", systemImage: "macwindow.on.rectangle") }
+            HotkeySettingsView(model: model)
+                .tabItem { Label("Hotkeys", systemImage: "keyboard") }
+            SourcesSettingsView(store: model.store)
+                .tabItem { Label("OBS names", systemImage: "list.bullet.rectangle") }
+        }
+        .frame(width: 560, height: 460)
+    }
+}
+
+// MARK: - Connection
+
+struct ConnectionSettingsView: View {
+    let model: AppModel
+    @State private var settings = ConnectionSettings()
+    @State private var password = ""
+    @State private var loaded = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Use this Mac's OBS WebSocket settings", isOn: $settings.useLocalOBSConfig)
+                if settings.useLocalOBSConfig {
+                    Text(
+                        LocalOBSConfig.endpoint() == nil
+                            ? "Couldn't read OBS's WebSocket config. Turn this off and enter the details."
+                            : "Reads the port and password from OBS, so nothing to set up."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                } else {
+                    TextField("Host", text: $settings.host)
+                    TextField("Port", value: $settings.port, format: .number.grouping(.never))
+                    SecureField("Password (kept in the Keychain)", text: $password)
+                }
+                HStack {
+                    Text("Status: \(statusText)").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Save and reconnect") {
+                        model.store.updateConnection(settings, password: settings.useLocalOBSConfig ? nil : password)
+                    }
+                }
+            } header: {
+                Text("OBS")
+            }
+            Section {
+                if let error = model.overlayServerError {
+                    Text(error).foregroundStyle(.red)
+                } else {
+                    Text("Live overlay text on 127.0.0.1:\(String(OverlayServer.defaultPort)). Overlays connected: \(model.overlayClients)")
+                }
+            } header: {
+                Text("Overlay link")
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            guard !loaded else { return }
+            settings = model.store.connectionSettings
+            password = PasswordStore.read() ?? ""
+            loaded = true
+        }
+    }
+
+    private var statusText: String {
+        switch model.store.connection {
+        case .connected: return "connected"
+        case .connecting: return "connecting…"
+        case .disconnected: return "disconnected"
+        case .failed(let message): return message
+        }
+    }
+}
+
+// MARK: - Apps
+
+struct AppsSettingsView: View {
+    let store: DeckStore
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(Array(store.settings.apps.enumerated()), id: \.element.id) { i, app in
+                    HStack {
+                        if let icon = AppCatalog.icon(bundleID: app.bundleID) {
+                            Image(nsImage: icon).resizable().frame(width: 20, height: 20)
+                        }
+                        TextField(
+                            "Name",
+                            text: Binding(
+                                get: { app.name },
+                                set: { name in edit { $0.apps[i].name = name } }))
+                        Text(app.bundleID).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Button { edit { $0.apps.swapAt(i, i - 1) } } label: { Image(systemName: "arrow.up") }
+                            .disabled(i == 0)
+                        Button { edit { $0.apps.swapAt(i, i + 1) } } label: { Image(systemName: "arrow.down") }
+                            .disabled(i == store.settings.apps.count - 1)
+                        Button { edit { $0.apps.remove(at: i) } } label: { Image(systemName: "minus.circle") }
+                    }
+                    .buttonStyle(.borderless)
+                }
+                Menu("Add a running app") {
+                    ForEach(AppCatalog.runningApps().filter { e in !store.settings.apps.contains { $0.bundleID == e.bundleID } }) { entry in
+                        Button(entry.name) {
+                            edit { $0.apps.append(CaptureApp(bundleID: entry.bundleID, name: entry.name)) }
+                        }
+                    }
+                }
+            } header: {
+                Text("Coding view apps")
+            } footer: {
+                Text(
+                    "Each app gets its own OBS capture, \"Cap <name>\", made the first time you pick it. Renaming an app makes a new one; delete the old capture in OBS if you like."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(
+                    "App buttons also switch to the Coding scene",
+                    isOn: Binding(
+                        get: { store.settings.appButtonsSwitchScene },
+                        set: { on in edit { $0.appButtonsSwitchScene = on } }))
+                Toggle(
+                    "Auto-follow: show whichever deck app I switch to",
+                    isOn: Binding(get: { store.settings.autoFollow }, set: { on in edit { $0.autoFollow = on } }))
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func edit(_ change: (inout DeckSettings) -> Void) {
+        var s = store.settings
+        change(&s)
+        store.updateSettings(s)
+    }
+}
+
+// MARK: - Hotkeys
+
+struct HotkeySettingsView: View {
+    let model: AppModel
+    @State private var recording: HotkeyAction?
+    @State private var monitor: Any?
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(model.store.hotkeys) { binding in
+                    HStack {
+                        Text(model.store.label(for: binding.action))
+                        if model.failedHotkeys.contains(binding.action) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.yellow)
+                                .help("Another app already uses this combo")
+                        }
+                        Spacer()
+                        Button {
+                            recording == binding.action ? stopRecording() : startRecording(binding.action)
+                        } label: {
+                            Text(
+                                recording == binding.action
+                                    ? "Press keys…" : (binding.combo?.displayString ?? "Not set")
+                            )
+                            .font(.system(.body, design: .monospaced))
+                            .frame(minWidth: 90)
+                        }
+                        Button {
+                            model.store.setHotkey(binding.action, combo: nil)
+                        } label: {
+                            Image(systemName: "xmark.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(binding.combo == nil)
+                    }
+                }
+            } header: {
+                Text("Global hotkeys (work in any app)")
+            } footer: {
+                Text("Click a combo, then press new keys. Needs ⌃, ⌥ or ⌘. Esc cancels.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Button("Reset to defaults") { model.store.resetHotkeys() }
+        }
+        .formStyle(.grouped)
+        .onDisappear { stopRecording() }
+    }
+
+    private func startRecording(_ action: HotkeyAction) {
+        stopRecording()
+        recording = action
+        model.pauseHotkeys(true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 {  // Esc
+                stopRecording()
+                return nil
+            }
+            let combo = KeyCombo(keyCode: UInt32(event.keyCode), modifiers: carbonModifiers(event.modifierFlags))
+            guard combo.isUsable else { return nil }
+            model.store.setHotkey(action, combo: combo)
+            stopRecording()
+            return nil
+        }
+    }
+
+    private func stopRecording() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if recording != nil {
+            recording = nil
+            model.pauseHotkeys(false)
+        }
+    }
+
+    private func carbonModifiers(_ flags: NSEvent.ModifierFlags) -> UInt32 {
+        var m: UInt32 = 0
+        if flags.contains(.command) { m |= KeyCombo.command }
+        if flags.contains(.option) { m |= KeyCombo.option }
+        if flags.contains(.control) { m |= KeyCombo.control }
+        if flags.contains(.shift) { m |= KeyCombo.shift }
+        return m
+    }
+}
+
+// MARK: - OBS names
+
+struct SourcesSettingsView: View {
+    let store: DeckStore
+    @State private var draft = DeckSettings()
+    @State private var loaded = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Deck scenes start with", text: $draft.scenePrefix)
+                TextField("Coding scene", text: $draft.codingScene)
+                TextField("Panic / BRB scene", text: $draft.brbScene)
+            } header: {
+                Text("Scenes")
+            }
+            Section {
+                TextField("Mic input", text: $draft.micInput)
+                TextField("Game audio input", text: $draft.gameAudioInput)
+                TextField("Webcam source", text: $draft.webcamSource)
+                TextField("Full desktop capture", text: $draft.desktopSource)
+            } header: {
+                Text("Sources")
+            }
+            HStack {
+                Spacer()
+                Button("Revert") { draft = store.settings }
+                Button("Save") {
+                    var s = store.settings
+                    s.scenePrefix = draft.scenePrefix
+                    s.codingScene = draft.codingScene
+                    s.brbScene = draft.brbScene
+                    s.micInput = draft.micInput
+                    s.gameAudioInput = draft.gameAudioInput
+                    s.webcamSource = draft.webcamSource
+                    s.desktopSource = draft.desktopSource
+                    store.updateSettings(s)
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            guard !loaded else { return }
+            draft = store.settings
+            loaded = true
+        }
+    }
+}

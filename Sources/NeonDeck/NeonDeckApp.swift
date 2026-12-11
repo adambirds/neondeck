@@ -1,0 +1,118 @@
+import AppKit
+import DeckCore
+import DeckUI
+import MacSupport
+import SwiftUI
+
+@main
+struct NeonDeckApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        Window("NeonDeck", id: "deck") {
+            DeckView(store: model.store, appIcon: { AppCatalog.icon(bundleID: $0).map(Image.init(nsImage:)) })
+                .frame(minWidth: 760, minHeight: 600)
+                .background(WindowLevelSetter(floating: model.store.settings.floatOnTop))
+        }
+        .defaultSize(width: 980, height: 760)
+        .commands {
+            CommandMenu("Deck") {
+                Toggle(
+                    "Float on Top",
+                    isOn: Binding(
+                        get: { model.store.settings.floatOnTop },
+                        set: { on in
+                            var s = model.store.settings
+                            s.floatOnTop = on
+                            model.store.updateSettings(s)
+                        })
+                )
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                Toggle(
+                    "Auto-follow Focused App",
+                    isOn: Binding(get: { model.store.settings.autoFollow }, set: { _ in model.store.toggleAutoFollow() }))
+                Divider()
+                Button("Reconnect to OBS") { model.store.reconnect() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+            }
+        }
+
+        Settings {
+            SettingsView(model: model)
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Also needed when run with `swift run`, outside an app bundle.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+/// Owns the store and the Mac-only services, and wires them together.
+@MainActor
+@Observable
+final class AppModel {
+    let store = DeckStore()
+    @ObservationIgnored let windows = WindowFinder()
+    @ObservationIgnored let overlayServer = OverlayServer()
+    @ObservationIgnored private var focusWatcher: FocusWatcher?
+    @ObservationIgnored private(set) var hotkeys: HotkeyCenter?
+    private(set) var failedHotkeys: [HotkeyAction] = []
+    private(set) var overlayClients = 0
+    private(set) var overlayServerError: String?
+
+    init() {
+        store.endpointResolver = LocalOBSConfig.resolve
+        store.windows = windows
+
+        overlayServer.onClientCountChange = { [weak self] count in self?.overlayClients = count }
+        do {
+            try overlayServer.start()
+            store.overlayPublisher = overlayServer
+        } catch {
+            overlayServerError = "Overlay link unavailable: \(error.localizedDescription)"
+        }
+
+        focusWatcher = FocusWatcher { [weak self] bundleID in self?.store.appActivated(bundleID: bundleID) }
+
+        let center = HotkeyCenter { [weak self] action in self?.store.runHotkey(action) }
+        hotkeys = center
+        store.onHotkeysChanged = { [weak self] bindings in self?.registerHotkeys(bindings) }
+        registerHotkeys(store.hotkeys)
+
+        store.start()
+    }
+
+    func registerHotkeys(_ bindings: [HotkeyBinding]) {
+        hotkeys?.register(bindings)
+        failedHotkeys = hotkeys?.failed ?? []
+    }
+
+    /// Stops global hotkeys while recording a new combo, so pressing an
+    /// existing one doesn't fire it.
+    func pauseHotkeys(_ paused: Bool) {
+        if paused { hotkeys?.unregisterAll() } else { registerHotkeys(store.hotkeys) }
+    }
+}
+
+/// Applies the float-on-top setting to the deck's window.
+struct WindowLevelSetter: NSViewRepresentable {
+    let floating: Bool
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            window.level = floating ? .floating : .normal
+            window.collectionBehavior = floating ? [.canJoinAllSpaces, .fullScreenAuxiliary] : []
+            window.setFrameAutosaveName("NeonDeckMain")
+        }
+    }
+}

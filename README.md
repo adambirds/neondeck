@@ -1,0 +1,88 @@
+# NeonDeck
+
+A native macOS stream deck for OBS, in the CAGWA cyberpunk style. It talks to
+OBS over obs-websocket v5 and sits on a spare monitor.
+
+- **Scenes**: one tile per deck scene (names starting `CAGWA | `), with the
+  live scene lit.
+- **Coding view**: show one app's front window (VS Code, iTerm2, Edge or
+  any app you add) or the full desktop in the Coding scene. Only that window
+  goes on stream, so notifications and other windows stay private.
+  **Auto-follow** switches the capture to whichever deck app you bring to
+  the front.
+- **Audio + cam**: mute the mic and game audio (with live meters) and hide
+  the webcam in every scene at once.
+- **Broadcast**: Go live, End stream and Record are press-and-hold. Panic
+  cuts to BRB and mutes the mic.
+- **Overlay text**: edit the topic, now building, now playing, next stream
+  and ticker, then **Push live** (⌘↩). The overlays update without a refresh.
+- **Global hotkeys** that work from any app. Change them in Settings (⌘,).
+
+| Default hotkey | Action |
+| --- | --- |
+| ⌃⌥⌘1 – ⌃⌥⌘6 | Scenes, in deck order |
+| ⌃⌥1 – ⌃⌥3 | VS Code, iTerm2, Edge (one per deck app) |
+| ⌃⌥0 | Full desktop |
+| ⌃⌥⌘M | Mute / unmute mic |
+| ⌃⌥⌘P | Panic |
+| ⌃⌥⌘F | Toggle auto-follow |
+
+## Build and run
+
+Needs macOS 14+ and Xcode (Swift 6).
+
+```bash
+./scripts/build-app.sh            # builds dist/NeonDeck.app
+./scripts/build-app.sh --install  # and copies it to ~/Applications
+swift test                        # unit tests
+swift run NeonDeck                # quick dev run (no app icon or Orbitron font)
+```
+
+On the Mac it reads OBS's own WebSocket settings
+(`~/Library/Application Support/obs-studio/plugin_config/obs-websocket/config.json`),
+so there's nothing to configure. Turn that off in Settings > Connection to
+enter a host, port and password instead; the password goes in the Keychain.
+
+## How the Coding view works
+
+Each deck app gets its own OBS `screen_capture` input in window mode, named
+`Cap <app name>`. NeonDeck creates it the first time you pick the app,
+places it inside the Coding overlay's screen frame (scaled to fit, just above
+the full-desktop capture so the webcam stays on top), and shows one capture
+at a time, showing the new one before hiding the old so the frame is never
+empty.
+
+macOS gives a window a new ID whenever its app restarts, so NeonDeck looks up
+the app's front window (via `CGWindowListCopyWindowInfo`, which needs no
+Screen Recording permission) on every switch and whenever the app comes to
+the front, and re-points the capture if it changed.
+
+## Live overlay text
+
+NeonDeck runs a WebSocket server on `127.0.0.1:4466` (loopback only, send
+only). The CAGWA overlays' `common.js` connects to it and applies
+`{"type":"overlay","data":{...}}` messages to their `data-cfg` text and the
+ticker. Without NeonDeck running, the overlays fall back to `config.js`.
+
+## Layout
+
+| Target | Platforms | What |
+| --- | --- | --- |
+| `OBSKit` | macOS, iOS | obs-websocket v5 client (auth, requests, events) |
+| `DeckCore` | macOS, iOS | `DeckStore` state and actions, settings, hotkey model |
+| `DeckUI` | macOS, iOS | SwiftUI deck, overlay editor and neon components |
+| `MacSupport` | macOS | Window lookup, focus watching, Carbon hotkeys, overlay server, OBS config |
+| `NeonDeck` | macOS | App, menus and Settings window |
+
+### iPad later
+
+Everything an iPad can do lives in the shared targets. An iPad has no access
+to the Mac's windows, so `DeckStore.selectView` relays the switch through
+OBS's `BroadcastCustomEvent` as `{"app":"neondeck/1", ...}` and the Mac app,
+running alongside, carries it out. Overlay text edits are relayed the same
+way. An iPad build needs a new app target that shows `DeckView` with a
+manual connection (host, port and password) and a touch-sized layout.
+
+## Fonts
+
+Orbitron is bundled under the SIL Open Font License (`Resources/Fonts/OFL.txt`).

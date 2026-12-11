@@ -1,0 +1,595 @@
+import Foundation
+import OBSKit
+import Observation
+
+/// Finds app windows. Only the Mac has one; an iPad deck relays window
+/// switches to the Mac through OBS instead.
+@MainActor
+public protocol WindowProviding: AnyObject {
+    /// The window ID (CGWindowID) of the app's front-most normal window.
+    func frontWindowID(bundleID: String) -> Int?
+}
+
+/// Pushes overlay text to the overlay pages (the Mac's local server).
+@MainActor
+public protocol OverlayPublishing: AnyObject {
+    func publish(_ state: OverlayState)
+}
+
+public enum DeckError: Error, LocalizedError, Equatable {
+    case noWindow(app: String)
+    case missingSource(String)
+    case unknownApp
+
+    public var errorDescription: String? {
+        switch self {
+        case .noWindow(let app): return "\(app) has no open window on screen"
+        case .missingSource(let s): return "OBS has no \"\(s)\" in the Coding scene"
+        case .unknownApp: return "That app isn't on the deck"
+        }
+    }
+}
+
+struct SceneItem: Sendable, Equatable {
+    var id: Int
+    var source: String
+    var enabled: Bool
+    var index: Int
+}
+
+/// The deck's state and every action it can take. Shared by all platforms.
+@MainActor
+@Observable
+public final class DeckStore {
+    public private(set) var connection: OBSConnectionState = .disconnected
+    /// Deck scenes (those matching the prefix), bottom of OBS's list first.
+    public private(set) var scenes: [String] = []
+    public private(set) var programScene: String?
+    public private(set) var micMuted = false
+    public private(set) var gameAudioMuted = false
+    public private(set) var micLevel = 0.0
+    public private(set) var gameLevel = 0.0
+    public private(set) var webcamOn = false
+    public private(set) var stream = OutputStatus()
+    public private(set) var record = OutputStatus()
+    public private(set) var currentView: ViewTarget?
+    public private(set) var busyView: ViewTarget?
+    public private(set) var notice: DeckNotice?
+    public private(set) var settings: DeckSettings
+    public private(set) var overlay: OverlayState
+    public private(set) var hotkeys: [HotkeyBinding]
+    public private(set) var connectionSettings: ConnectionSettings
+
+    /// Set on the Mac. Without it, window switches are relayed through OBS.
+    @ObservationIgnored public weak var windows: WindowProviding?
+    @ObservationIgnored public weak var overlayPublisher: OverlayPublishing? {
+        didSet { overlayPublisher?.publish(overlay.cleaned) }
+    }
+    /// Turns connection settings into an endpoint. The Mac replaces this to
+    /// read OBS's own WebSocket config.
+    @ObservationIgnored public var endpointResolver: (ConnectionSettings) -> OBSEndpoint = { settings in
+        OBSEndpoint(host: settings.host, port: settings.port, password: PasswordStore.read() ?? "")
+    }
+    @ObservationIgnored public var onHotkeysChanged: (([HotkeyBinding]) -> Void)?
+
+    @ObservationIgnored private let obs: OBSClient
+    @ObservationIgnored private let persistence: DeckPersistence
+    @ObservationIgnored private let senderID = UUID().uuidString
+    @ObservationIgnored private var items: [String: [SceneItem]] = [:]
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+    @ObservationIgnored private var wantsConnection = false
+
+    public init(persistence: DeckPersistence = DeckPersistence(), obs: OBSClient = OBSClient()) {
+        self.persistence = persistence
+        self.obs = obs
+        let settings = persistence.load(DeckSettings.self, key: DeckPersistence.Key.settings) ?? DeckSettings()
+        self.settings = settings
+        self.overlay = persistence.load(OverlayState.self, key: DeckPersistence.Key.overlay) ?? OverlayState()
+        self.connectionSettings =
+            persistence.load(ConnectionSettings.self, key: DeckPersistence.Key.connection) ?? ConnectionSettings()
+        self.hotkeys =
+            persistence.load([HotkeyBinding].self, key: DeckPersistence.Key.hotkeys)
+            ?? HotkeyBinding.defaults(sceneCount: 6, appCount: settings.apps.count)
+        obs.onStateChange = { [weak self] state in self?.connectionChanged(state) }
+        obs.onEvent = { [weak self] event in self?.handle(event) }
+    }
+
+    public var canSwitchWindows: Bool { windows != nil }
+
+    // MARK: - Connection
+
+    public func start() {
+        wantsConnection = true
+        connect()
+    }
+
+    public func reconnect() {
+        retryTask?.cancel()
+        retryTask = nil
+        connect()
+    }
+
+    private func connect() {
+        obs.connect(to: endpointResolver(connectionSettings))
+    }
+
+    private func connectionChanged(_ state: OBSConnectionState) {
+        connection = state
+        switch state {
+        case .connected:
+            retryTask?.cancel()
+            retryTask = nil
+            Task { await refreshAll() }
+            startPolling()
+        case .failed, .disconnected:
+            pollTask?.cancel()
+            pollTask = nil
+            stream.active = false
+            record.active = false
+            scheduleRetry()
+        case .connecting:
+            break
+        }
+    }
+
+    private func scheduleRetry() {
+        guard wantsConnection, retryTask == nil else { return }
+        retryTask = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            retryTask = nil
+            if connection != .connected && connection != .connecting { connect() }
+        }
+    }
+
+    private func startPolling() {
+        pollTask?.cancel()
+        pollTask = Task {
+            while !Task.isCancelled {
+                await pollOutputs()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    // MARK: - Loading state
+
+    private func refreshAll() async {
+        do {
+            let list = try await obs.request("GetSceneList")
+            applySceneList(list["scenes"] ?? [])
+            programScene = list["currentProgramSceneName"]?.string
+            await refreshMutes()
+            try await loadAllItems()
+            mergeHotkeys()
+            await pollOutputs()
+        } catch {
+            show(error)
+        }
+    }
+
+    private func refreshMutes() async {
+        if let r = try? await obs.request("GetInputMute", ["inputName": .string(settings.micInput)]) {
+            micMuted = r["inputMuted"]?.bool ?? false
+        }
+        if let r = try? await obs.request("GetInputMute", ["inputName": .string(settings.gameAudioInput)]) {
+            gameAudioMuted = r["inputMuted"]?.bool ?? false
+        }
+    }
+
+    private func applySceneList(_ list: JSON) {
+        let all = (list.array ?? []).compactMap { scene -> (String, Int)? in
+            guard let name = scene["sceneName"]?.string else { return nil }
+            return (name, scene["sceneIndex"]?.int ?? 0)
+        }
+        // obs-websocket numbers scenes from the bottom of OBS's list up, which
+        // for the CAGWA scenes is stream order: Starting Soon first.
+        scenes = all.sorted { $0.1 < $1.1 }.map(\.0).filter { $0.hasPrefix(settings.scenePrefix) }
+    }
+
+    private func loadAllItems() async throws {
+        items = [:]
+        for scene in scenes { try await loadItems(scene) }
+        recomputeDerived()
+    }
+
+    private func loadItems(_ scene: String) async throws {
+        let r = try await obs.request("GetSceneItemList", ["sceneName": .string(scene)])
+        items[scene] = (r["sceneItems"]?.array ?? []).compactMap { item in
+            guard let id = item["sceneItemId"]?.int, let source = item["sourceName"]?.string else { return nil }
+            return SceneItem(
+                id: id, source: source, enabled: item["sceneItemEnabled"]?.bool ?? false,
+                index: item["sceneItemIndex"]?.int ?? 0)
+        }
+    }
+
+    private func recomputeDerived() {
+        webcamOn = items.values.joined().contains { $0.source == settings.webcamSource && $0.enabled }
+        let shown = (items[settings.codingScene] ?? [])
+            .filter { $0.enabled && settings.captureSources.contains($0.source) }
+            .max { $0.index < $1.index }
+        currentView = shown.flatMap { settings.target(forSource: $0.source) }
+    }
+
+    private func pollOutputs() async {
+        guard connection == .connected else { return }
+        if let s = try? await obs.request("GetStreamStatus") {
+            stream = OutputStatus(
+                active: s["outputActive"]?.bool ?? false,
+                timecode: DeckFormat.timecode(s["outputTimecode"]?.string ?? "00:00:00"),
+                skippedFrames: s["outputSkippedFrames"]?.int ?? 0,
+                totalFrames: s["outputTotalFrames"]?.int ?? 0,
+                congestion: s["outputCongestion"]?.double ?? 0)
+        }
+        if let r = try? await obs.request("GetRecordStatus") {
+            record = OutputStatus(
+                active: r["outputActive"]?.bool ?? false,
+                timecode: DeckFormat.timecode(r["outputTimecode"]?.string ?? "00:00:00"))
+        }
+    }
+
+    // MARK: - Events
+
+    private func handle(_ event: OBSEvent) {
+        let d = event.data
+        switch event.type {
+        case "CurrentProgramSceneChanged":
+            programScene = d["sceneName"]?.string
+        case "SceneListChanged":
+            applySceneList(d["scenes"] ?? [])
+            Task { try? await loadAllItems(); mergeHotkeys() }
+        case "SceneNameChanged", "InputNameChanged":
+            Task { await refreshAll() }
+        case "InputMuteStateChanged":
+            let muted = d["inputMuted"]?.bool ?? false
+            if d["inputName"]?.string == settings.micInput { micMuted = muted }
+            if d["inputName"]?.string == settings.gameAudioInput { gameAudioMuted = muted }
+        case "InputVolumeMeters":
+            let levels = DeckFormat.meterLevels(d["inputs"] ?? [])
+            let mic = levels[settings.micInput] ?? 0
+            let game = levels[settings.gameAudioInput] ?? 0
+            if abs(mic - micLevel) > 0.01 { micLevel = mic }
+            if abs(game - gameLevel) > 0.01 { gameLevel = game }
+        case "StreamStateChanged":
+            stream.active = d["outputActive"]?.bool ?? false
+        case "RecordStateChanged":
+            record.active = d["outputActive"]?.bool ?? false
+        case "SceneItemEnableStateChanged":
+            guard let scene = d["sceneName"]?.string, let id = d["sceneItemId"]?.int,
+                let i = items[scene]?.firstIndex(where: { $0.id == id })
+            else { return }
+            items[scene]?[i].enabled = d["sceneItemEnabled"]?.bool ?? false
+            recomputeDerived()
+        case "SceneItemCreated", "SceneItemRemoved", "SceneItemListReindexed":
+            guard let scene = d["sceneName"]?.string, scenes.contains(scene) else { return }
+            Task {
+                try? await loadItems(scene)
+                recomputeDerived()
+            }
+        case "CustomEvent":
+            handleRelay(d)
+        case "ExitStarted":
+            connection = .failed("OBS is closing")
+        default:
+            break
+        }
+    }
+
+    private func handleRelay(_ data: JSON) {
+        guard let envelope = DeckEnvelope.decode(data), envelope.sender != senderID else { return }
+        switch envelope.command {
+        case .switchView(let target, let switchScene):
+            guard windows != nil else { return }
+            Task { await performSwitch(target, switchScene: switchScene) }
+        case .setOverlay(let state):
+            guard overlayPublisher != nil else { return }
+            applyOverlay(state, relay: false)
+        }
+    }
+
+    private func relay(_ command: DeckCommand) async {
+        do {
+            let data = try JSON(encoding: DeckEnvelope(sender: senderID, command: command))
+            try await obs.request("BroadcastCustomEvent", ["eventData": data])
+        } catch {
+            show(error)
+        }
+    }
+
+    // MARK: - Actions
+
+    public func selectScene(_ scene: String) {
+        run { try await self.obs.request("SetCurrentProgramScene", ["sceneName": .string(scene)]) }
+    }
+
+    public func toggleMic() {
+        let muted = !micMuted
+        run {
+            try await self.obs.request(
+                "SetInputMute", ["inputName": .string(self.settings.micInput), "inputMuted": .bool(muted)])
+        }
+    }
+
+    public func toggleGameAudio() {
+        let muted = !gameAudioMuted
+        run {
+            try await self.obs.request(
+                "SetInputMute", ["inputName": .string(self.settings.gameAudioInput), "inputMuted": .bool(muted)])
+        }
+    }
+
+    /// Shows or hides the webcam in every deck scene at once.
+    public func toggleWebcam() {
+        let show = !webcamOn
+        let targets = items.flatMap { scene, list in
+            list.filter { $0.source == settings.webcamSource }.map { (scene, $0.id) }
+        }
+        run {
+            for (scene, id) in targets { try await self.setEnabled(scene, id, show) }
+        }
+    }
+
+    public func setStreaming(_ on: Bool) {
+        run { try await self.obs.request(on ? "StartStream" : "StopStream") }
+    }
+
+    public func setRecording(_ on: Bool) {
+        run { try await self.obs.request(on ? "StartRecord" : "StopRecord") }
+    }
+
+    /// Mutes the mic and cuts to the BRB scene.
+    public func panic() {
+        run {
+            try await self.obs.request(
+                "SetInputMute", ["inputName": .string(self.settings.micInput), "inputMuted": true])
+            try await self.obs.request("SetCurrentProgramScene", ["sceneName": .string(self.settings.brbScene)])
+            self.show("Panic: BRB on screen, mic muted")
+        }
+    }
+
+    /// Shows an app's window (or the full desktop) in the Coding scene.
+    public func selectView(_ target: ViewTarget) {
+        let switchScene = settings.appButtonsSwitchScene
+        if windows == nil {
+            Task { await relay(.switchView(target, switchScene: switchScene)) }
+        } else {
+            Task { await performSwitch(target, switchScene: switchScene) }
+        }
+    }
+
+    /// Called on the Mac whenever another app comes to the front.
+    public func appActivated(bundleID: String) {
+        guard connection == .connected, let app = settings.apps.first(where: { $0.bundleID == bundleID }) else {
+            return
+        }
+        if settings.autoFollow {
+            Task { await performSwitch(.app(bundleID: bundleID), switchScene: false) }
+        } else if items[settings.codingScene]?.contains(where: { $0.source == app.inputName }) == true,
+            let windowID = windows?.frontWindowID(bundleID: bundleID)
+        {
+            // Keep the capture pointed at the app's current front window.
+            Task { try? await ensureCapture(app, windowID: windowID) }
+        }
+    }
+
+    public func toggleAutoFollow() {
+        var s = settings
+        s.autoFollow.toggle()
+        updateSettings(s)
+        show(s.autoFollow ? "Auto-follow on" : "Auto-follow off")
+    }
+
+    public func runHotkey(_ action: HotkeyAction) {
+        switch action {
+        case .scene(let i): if scenes.indices.contains(i) { selectScene(scenes[i]) }
+        case .app(let i): if settings.apps.indices.contains(i) { selectView(.app(bundleID: settings.apps[i].bundleID)) }
+        case .desktop: selectView(.desktop)
+        case .toggleMic: toggleMic()
+        case .panic: panic()
+        case .toggleAutoFollow: toggleAutoFollow()
+        }
+    }
+
+    // MARK: - Window switching
+
+    private func performSwitch(_ target: ViewTarget, switchScene: Bool) async {
+        busyView = target
+        defer { busyView = nil }
+        do {
+            let scene = settings.codingScene
+            if items[scene] == nil { try await loadItems(scene) }
+            guard let source = settings.source(for: target) else { throw DeckError.unknownApp }
+            if case .app(let bundleID) = target, let app = settings.apps.first(where: { $0.bundleID == bundleID }) {
+                guard let windowID = windows?.frontWindowID(bundleID: bundleID) else {
+                    throw DeckError.noWindow(app: app.name)
+                }
+                try await ensureCapture(app, windowID: windowID)
+            }
+            let list = items[scene] ?? []
+            guard let item = list.first(where: { $0.source == source }) else { throw DeckError.missingSource(source) }
+            // Show the new capture before hiding the old one, so the frame is never empty.
+            if !item.enabled { try await setEnabled(scene, item.id, true) }
+            for other in list
+            where other.id != item.id && other.enabled && settings.captureSources.contains(other.source) {
+                try await setEnabled(scene, other.id, false)
+            }
+            if switchScene && programScene != scene {
+                try await obs.request("SetCurrentProgramScene", ["sceneName": .string(scene)])
+            }
+        } catch {
+            show(error)
+        }
+    }
+
+    /// Makes sure the app's capture input exists in the Coding scene and
+    /// points at the given window.
+    private func ensureCapture(_ app: CaptureApp, windowID: Int) async throws {
+        let scene = settings.codingScene
+        let captureSettings: JSON = ["type": 1, "window": .int(windowID), "show_cursor": true]
+        if items[scene]?.contains(where: { $0.source == app.inputName }) == true {
+            let current = try await obs.request("GetInputSettings", ["inputName": .string(app.inputName)])
+            let s = current["inputSettings"]
+            if s?["window"]?.int != windowID || s?["type"]?.int != 1 {
+                try await obs.request(
+                    "SetInputSettings",
+                    ["inputName": .string(app.inputName), "inputSettings": captureSettings, "overlay": true])
+            }
+            return
+        }
+
+        let itemID: Int
+        do {
+            let created = try await obs.request(
+                "CreateInput",
+                [
+                    "sceneName": .string(scene), "inputName": .string(app.inputName), "inputKind": "screen_capture",
+                    "inputSettings": captureSettings, "sceneItemEnabled": false,
+                ])
+            itemID = created["sceneItemId"]?.int ?? 0
+        } catch let OBSError.requestFailed(_, code, _) where code == OBSError.resourceAlreadyExists {
+            // The input exists but isn't in the scene: point it at the window and add it.
+            try await obs.request(
+                "SetInputSettings",
+                ["inputName": .string(app.inputName), "inputSettings": captureSettings, "overlay": true])
+            let added = try await obs.request(
+                "CreateSceneItem",
+                ["sceneName": .string(scene), "sourceName": .string(app.inputName), "sceneItemEnabled": false])
+            itemID = added["sceneItemId"]?.int ?? 0
+        }
+
+        let f = settings.captureFrame
+        try await obs.request(
+            "SetSceneItemTransform",
+            [
+                "sceneName": .string(scene), "sceneItemId": .int(itemID),
+                "sceneItemTransform": [
+                    "positionX": .double(f.x), "positionY": .double(f.y), "alignment": 5,
+                    "boundsType": "OBS_BOUNDS_SCALE_INNER", "boundsAlignment": 0,
+                    "boundsWidth": .double(f.width), "boundsHeight": .double(f.height),
+                ],
+            ])
+        // Sit just above the full-desktop capture, so the webcam stays on top.
+        if let desktop = items[scene]?.first(where: { $0.source == settings.desktopSource }) {
+            try await obs.request(
+                "SetSceneItemIndex",
+                ["sceneName": .string(scene), "sceneItemId": .int(itemID), "sceneItemIndex": .int(desktop.index + 1)])
+        }
+        try await loadItems(scene)
+        recomputeDerived()
+    }
+
+    private func setEnabled(_ scene: String, _ id: Int, _ enabled: Bool) async throws {
+        try await obs.request(
+            "SetSceneItemEnabled",
+            ["sceneName": .string(scene), "sceneItemId": .int(id), "sceneItemEnabled": .bool(enabled)])
+        if let i = items[scene]?.firstIndex(where: { $0.id == id }) {
+            items[scene]?[i].enabled = enabled
+            recomputeDerived()
+        }
+    }
+
+    // MARK: - Overlay text
+
+    public func updateOverlay(_ state: OverlayState) {
+        applyOverlay(state, relay: overlayPublisher == nil)
+    }
+
+    private func applyOverlay(_ state: OverlayState, relay shouldRelay: Bool) {
+        overlay = state
+        persistence.save(state, key: DeckPersistence.Key.overlay)
+        if let overlayPublisher {
+            overlayPublisher.publish(state.cleaned)
+        } else if shouldRelay {
+            Task { await relay(.setOverlay(state.cleaned)) }
+        }
+    }
+
+    // MARK: - Settings
+
+    public func updateSettings(_ new: DeckSettings) {
+        let old = settings
+        settings = new
+        persistence.save(new, key: DeckPersistence.Key.settings)
+        if old.scenePrefix != new.scenePrefix || old.codingScene != new.codingScene {
+            Task { await refreshAll() }
+        } else {
+            recomputeDerived()
+            mergeHotkeys()
+        }
+    }
+
+    public func updateConnection(_ new: ConnectionSettings, password: String?) {
+        connectionSettings = new
+        persistence.save(new, key: DeckPersistence.Key.connection)
+        if let password { PasswordStore.write(password) }
+        reconnect()
+    }
+
+    /// Sets an action's combo; a combo can only belong to one action.
+    public func setHotkey(_ action: HotkeyAction, combo: KeyCombo?) {
+        var list = hotkeys
+        if let combo {
+            for i in list.indices where list[i].combo == combo { list[i].combo = nil }
+        }
+        if let i = list.firstIndex(where: { $0.action == action }) {
+            list[i].combo = combo
+        } else {
+            list.append(HotkeyBinding(action: action, combo: combo))
+        }
+        saveHotkeys(list)
+    }
+
+    public func resetHotkeys() {
+        saveHotkeys(HotkeyBinding.defaults(sceneCount: max(scenes.count, 1), appCount: settings.apps.count))
+    }
+
+    private func mergeHotkeys() {
+        guard !scenes.isEmpty else { return }
+        let merged = HotkeyBinding.merge(saved: hotkeys, sceneCount: scenes.count, appCount: settings.apps.count)
+        if merged != hotkeys { saveHotkeys(merged) }
+    }
+
+    private func saveHotkeys(_ list: [HotkeyBinding]) {
+        hotkeys = list
+        persistence.save(list, key: DeckPersistence.Key.hotkeys)
+        onHotkeysChanged?(list)
+    }
+
+    /// A readable label for a hotkey action.
+    public func label(for action: HotkeyAction) -> String {
+        switch action {
+        case .scene(let i):
+            return scenes.indices.contains(i) ? "Scene: \(settings.displayName(forScene: scenes[i]))" : "Scene \(i + 1)"
+        case .app(let i):
+            return settings.apps.indices.contains(i) ? "Show \(settings.apps[i].name)" : "App \(i + 1)"
+        case .desktop: return "Show full desktop"
+        case .toggleMic: return "Mute / unmute mic"
+        case .panic: return "Panic (BRB + mute)"
+        case .toggleAutoFollow: return "Toggle auto-follow"
+        }
+    }
+
+    // MARK: - Notices
+
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        Task {
+            do { try await action() } catch { show(error) }
+        }
+    }
+
+    private func show(_ error: Error) {
+        show(error.localizedDescription, isError: true)
+    }
+
+    public func show(_ text: String, isError: Bool = false) {
+        let n = DeckNotice(text, isError: isError)
+        notice = n
+        noticeTask?.cancel()
+        noticeTask = Task {
+            try? await Task.sleep(for: .seconds(isError ? 5 : 3))
+            if !Task.isCancelled, notice?.id == n.id { notice = nil }
+        }
+    }
+}
