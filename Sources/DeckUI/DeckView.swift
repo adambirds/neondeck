@@ -1,11 +1,13 @@
 import DeckCore
 import OBSKit
 import SwiftUI
+import TwitchKit
 
 /// The whole deck: header, scene grid, coding view, audio, broadcast
 /// controls and the overlay text editor.
 public struct DeckView: View {
     @Bindable var store: DeckStore
+    let twitch: TwitchStore?
     let appIcon: (String) -> Image?
     let showHotkeys: Bool
 
@@ -14,10 +16,15 @@ public struct DeckView: View {
     enum Tab: String, CaseIterable {
         case deck = "Deck"
         case overlay = "Overlay text"
+        case twitch = "Twitch"
     }
 
-    public init(store: DeckStore, appIcon: @escaping (String) -> Image? = { _ in nil }, showHotkeys: Bool = true) {
+    public init(
+        store: DeckStore, twitch: TwitchStore? = nil, appIcon: @escaping (String) -> Image? = { _ in nil },
+        showHotkeys: Bool = true
+    ) {
         self.store = store
+        self.twitch = twitch
         self.appIcon = appIcon
         self.showHotkeys = showHotkeys
     }
@@ -27,7 +34,10 @@ public struct DeckView: View {
             NeonBackdrop()
             VStack(spacing: 18) {
                 header
-                if tab == .deck {
+                if let offer = twitch?.presetOffer { presetOfferBar(offer) }
+                if tab == .twitch, let twitch {
+                    TwitchView(twitch: twitch, deck: store, hint: hint)
+                } else if tab == .deck {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) {
                             scenesSection
@@ -86,14 +96,40 @@ public struct DeckView: View {
             if store.stream.active && store.stream.droppedPercent >= 1 {
                 StatusChip(text: String(format: "DROPPED %.1f%%", store.stream.droppedPercent), color: Neon.yellow)
             }
+            if let twitch, twitch.user != nil {
+                if let viewers = twitch.viewers {
+                    StatusChip(text: "\(viewers) WATCHING", color: Neon.violet)
+                }
+                if let followers = twitch.followers {
+                    StatusChip(text: "\(followers) FOLLOWERS", color: Neon.cyan)
+                }
+            }
             Spacer()
             Picker("", selection: $tab) {
-                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(Tab.allCases.filter { $0 != .twitch || twitch != nil }, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 220)
+            .frame(width: twitch == nil ? 220 : 300)
         }
+    }
+
+    private func presetOfferBar(_ preset: TwitchPreset) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(Neon.violet)
+            Text("Switch Twitch to the \"\(preset.name)\" preset?").font(Neon.body(13, weight: .bold))
+            Text(preset.title).font(Neon.body(12)).foregroundStyle(Neon.dim).lineLimit(1)
+            Spacer()
+            Button("Not now") { twitch?.dismissOffer() }
+            Button("Apply") { twitch?.applyPreset(preset) }
+                .buttonStyle(.borderedProminent)
+                .tint(Neon.violet)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(ChamferShape(cut: 8).fill(Neon.panel))
+        .overlay(ChamferShape(cut: 8).stroke(Neon.violet, lineWidth: 1.5))
+        .shadow(color: Neon.violet.opacity(0.5), radius: 10)
     }
 
     private var connectionChip: some View {

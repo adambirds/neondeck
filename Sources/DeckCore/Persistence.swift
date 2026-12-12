@@ -24,6 +24,7 @@ public final class DeckPersistence {
         public static let overlay = "neondeck.overlay"
         public static let hotkeys = "neondeck.hotkeys"
         public static let connection = "neondeck.connection"
+        public static let twitch = "neondeck.twitch"
     }
 }
 
@@ -39,35 +40,48 @@ public struct ConnectionSettings: Codable, Sendable, Equatable {
 
 /// The OBS WebSocket password, kept in the Keychain rather than UserDefaults.
 public enum PasswordStore {
-    private static let service = "NeonDeck.OBSWebSocket"
-    private static let account = "obs"
+    private static let item = KeychainItem(service: "NeonDeck.OBSWebSocket", account: "obs")
 
-    public static func read() -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-            let data = result as? Data
-        else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
+    public static func read() -> String? { item.read().flatMap { String(data: $0, encoding: .utf8) } }
 
     @discardableResult
-    public static func write(_ password: String) -> Bool {
-        let base: [String: Any] = [
+    public static func write(_ password: String) -> Bool { item.write(password.isEmpty ? nil : Data(password.utf8)) }
+}
+
+/// One generic password in the Keychain.
+public struct KeychainItem: Sendable {
+    public let service: String
+    public let account: String
+
+    public init(service: String, account: String) {
+        self.service = service
+        self.account = account
+    }
+
+    private var base: [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
+    }
+
+    public func read() -> Data? {
+        var query = base
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
+    }
+
+    /// Replaces the stored value; nil deletes it.
+    @discardableResult
+    public func write(_ data: Data?) -> Bool {
         SecItemDelete(base as CFDictionary)
-        guard !password.isEmpty else { return true }
+        guard let data else { return true }
         var add = base
-        add[kSecValueData as String] = Data(password.utf8)
+        add[kSecValueData as String] = data
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 }

@@ -3,6 +3,7 @@ import OBSKit
 import Testing
 
 @testable import DeckCore
+import TwitchKit
 
 @Suite struct SettingsTests {
     @Test func sceneDisplayNameDropsPrefix() {
@@ -91,7 +92,7 @@ import Testing
 @Suite struct HotkeyTests {
     @Test func defaultsCoverScenesAppsAndControls() {
         let d = HotkeyBinding.defaults(sceneCount: 6, appCount: 3)
-        #expect(d.count == 6 + 3 + 5)
+        #expect(d.count == 6 + 3 + 6)
         #expect(Set(d.compactMap(\.combo)).count == d.count)  // no clashes
         #expect(d.first { $0.action == .toggleBackgroundRemoval }?.combo?.displayString == "⌃⌥⌘B")
         #expect(d.first?.combo?.displayString == "⌃⌥⌘1")
@@ -107,7 +108,7 @@ import Testing
         #expect(merged.first { $0.action == .panic }?.combo == custom)
         #expect(merged.first { $0.action == .scene(0) }?.combo == nil)  // user cleared it
         #expect(merged.first { $0.action == .scene(1) }?.combo?.displayString == "⌃⌥⌘2")
-        #expect(merged.count == 2 + 1 + 5)
+        #expect(merged.count == 2 + 1 + 6)
     }
 
     @Test func mergeAddsBackgroundRemovalToOlderSavedHotkeys() {
@@ -122,6 +123,16 @@ import Testing
         let saved = [HotkeyBinding(action: .panic, combo: taken)]
         let merged = HotkeyBinding.merge(saved: saved, sceneCount: 2, appCount: 0)
         #expect(merged.first { $0.action == .scene(1) }?.combo == nil)
+    }
+
+    @Test func twitchMarkerAndPresetsGetBindings() {
+        let d = HotkeyBinding.defaults(sceneCount: 6, appCount: 3, presetCount: 2)
+        #expect(d.first { $0.action == .twitchMarker }?.combo?.displayString == "⌃⌥⌘K")
+        #expect(d.contains { $0.action == .twitchPreset(1) && $0.combo == nil })
+        // Deleting a preset drops its binding.
+        let merged = HotkeyBinding.merge(saved: d, sceneCount: 6, appCount: 3, presetCount: 1)
+        #expect(!merged.contains { $0.action == .twitchPreset(1) })
+        #expect(merged.contains { $0.action == .twitchPreset(0) })
     }
 
     @Test func combosNeedAModifier() {
@@ -189,5 +200,34 @@ import Testing
         s.streamScreen = .display(uuid: "ABC")
         let back = try JSONDecoder().decode(DeckSettings.self, from: JSONEncoder().encode(s))
         #expect(back.streamScreen == .display(uuid: "ABC"))
+    }
+}
+
+@Suite struct TwitchPresetTests {
+    let coding = TwitchPreset(
+        name: "Coding", title: "Building NeonDeck",
+        category: TwitchCategory(id: "1469308723", name: "Software and Game Development"), tags: ["Swift"],
+        scene: "CAGWA | Coding")
+
+    @Test func applyingKeepsContentLabels() {
+        let current = ChannelInfo(title: "Old", category: nil, tags: [], labels: ["Gambling"])
+        let applied = coding.applied(to: current)
+        #expect(applied.title == "Building NeonDeck")
+        #expect(applied.category?.id == "1469308723")
+        #expect(applied.labels == ["Gambling"])
+        #expect(coding.matches(applied))
+        #expect(!coding.matches(current))
+    }
+
+    @Test func settingsSurviveOlderSavesAndRoundTrip() throws {
+        let old = try JSONDecoder().decode(TwitchSettings.self, from: Data(#"{"clientID":"abc"}"#.utf8))
+        #expect(old.clientID == "abc")
+        #expect(old.offerPresetOnScene)
+        #expect(old.presets.isEmpty)
+
+        var s = TwitchSettings()
+        s.presets = [coding]
+        let back = try JSONDecoder().decode(TwitchSettings.self, from: JSONEncoder().encode(s))
+        #expect(back.presets == [coding])
     }
 }
