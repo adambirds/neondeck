@@ -84,6 +84,14 @@ public final class DeckStore {
         OBSEndpoint(host: settings.host, port: settings.port, password: PasswordStore.read() ?? "")
     }
     @ObservationIgnored public var onHotkeysChanged: (([HotkeyBinding]) -> Void)?
+    /// Called when the live scene changes (Twitch presets can follow scenes).
+    @ObservationIgnored public var onProgramSceneChanged: ((String) -> Void)?
+    /// Runs Twitch hotkeys; set by whoever owns the Twitch store.
+    @ObservationIgnored public var onTwitchHotkey: ((HotkeyAction) -> Void)?
+    /// Twitch preset names, for hotkey labels and default bindings.
+    public var twitchPresetNames: [String] = [] {
+        didSet { if oldValue.count != twitchPresetNames.count { mergeHotkeys() } }
+    }
 
     @ObservationIgnored private let obs: OBSClient
     @ObservationIgnored private let persistence: DeckPersistence
@@ -269,6 +277,7 @@ public final class DeckStore {
         switch event.type {
         case "CurrentProgramSceneChanged":
             programScene = d["sceneName"]?.string
+            if let scene = programScene { onProgramSceneChanged?(scene) }
         case "SceneListChanged":
             applySceneList(d["scenes"] ?? [])
             Task { try? await loadAllItems(); mergeHotkeys() }
@@ -521,6 +530,7 @@ public final class DeckStore {
         case .panic: panic()
         case .toggleAutoFollow: toggleAutoFollow()
         case .toggleBackgroundRemoval: toggleBackgroundRemoval()
+        case .twitchMarker, .twitchPreset: onTwitchHotkey?(action)
         }
     }
 
@@ -686,12 +696,16 @@ public final class DeckStore {
     }
 
     public func resetHotkeys() {
-        saveHotkeys(HotkeyBinding.defaults(sceneCount: max(scenes.count, 1), appCount: settings.apps.count))
+        saveHotkeys(
+            HotkeyBinding.defaults(
+                sceneCount: max(scenes.count, 1), appCount: settings.apps.count, presetCount: twitchPresetNames.count))
     }
 
     private func mergeHotkeys() {
         guard !scenes.isEmpty else { return }
-        let merged = HotkeyBinding.merge(saved: hotkeys, sceneCount: scenes.count, appCount: settings.apps.count)
+        let merged = HotkeyBinding.merge(
+            saved: hotkeys, sceneCount: scenes.count, appCount: settings.apps.count,
+            presetCount: twitchPresetNames.count)
         if merged != hotkeys { saveHotkeys(merged) }
     }
 
@@ -713,6 +727,9 @@ public final class DeckStore {
         case .panic: return "Panic (BRB + mute)"
         case .toggleAutoFollow: return "Toggle auto-follow"
         case .toggleBackgroundRemoval: return "Toggle background removal"
+        case .twitchMarker: return "Twitch: stream marker"
+        case .twitchPreset(let i):
+            return twitchPresetNames.indices.contains(i) ? "Twitch preset: \(twitchPresetNames[i])" : "Twitch preset \(i + 1)"
         }
     }
 

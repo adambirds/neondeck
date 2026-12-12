@@ -11,6 +11,10 @@ public enum HotkeyAction: Codable, Sendable, Hashable, Identifiable {
     case panic
     case toggleAutoFollow
     case toggleBackgroundRemoval
+    /// Drops a stream marker on Twitch.
+    case twitchMarker
+    /// Applies the nth Twitch preset (0-based).
+    case twitchPreset(Int)
 
     public var id: String {
         switch self {
@@ -21,6 +25,8 @@ public enum HotkeyAction: Codable, Sendable, Hashable, Identifiable {
         case .panic: return "panic"
         case .toggleAutoFollow: return "follow"
         case .toggleBackgroundRemoval: return "bgremoval"
+        case .twitchMarker: return "twitch.marker"
+        case .twitchPreset(let i): return "twitch.preset.\(i)"
         }
     }
 }
@@ -85,9 +91,10 @@ public struct HotkeyBinding: Codable, Sendable, Hashable, Identifiable {
     }
 
     /// Defaults: ⌃⌥⌘1–9 for scenes, ⌃⌥1–9 for apps, ⌃⌥0 for the full
-    /// desktop, and ⌃⌥⌘ M / P / F / B for mic, panic, auto-follow and
-    /// background removal.
-    public static func defaults(sceneCount: Int, appCount: Int) -> [HotkeyBinding] {
+    /// desktop, ⌃⌥⌘ M / P / F / B for mic, panic, auto-follow and
+    /// background removal, and ⌃⌥⌘K for a Twitch stream marker. Twitch
+    /// presets start without a combo.
+    public static func defaults(sceneCount: Int, appCount: Int, presetCount: Int = 0) -> [HotkeyBinding] {
         let hyper = KeyCombo.control | KeyCombo.option | KeyCombo.command
         let ctrlOpt = KeyCombo.control | KeyCombo.option
         var out: [HotkeyBinding] = []
@@ -102,13 +109,17 @@ public struct HotkeyBinding: Codable, Sendable, Hashable, Identifiable {
         out.append(HotkeyBinding(action: .panic, combo: KeyCombo(keyCode: 35, modifiers: hyper)))
         out.append(HotkeyBinding(action: .toggleAutoFollow, combo: KeyCombo(keyCode: 3, modifiers: hyper)))
         out.append(HotkeyBinding(action: .toggleBackgroundRemoval, combo: KeyCombo(keyCode: 11, modifiers: hyper)))
+        out.append(HotkeyBinding(action: .twitchMarker, combo: KeyCombo(keyCode: 40, modifiers: hyper)))
+        for i in 0..<presetCount { out.append(HotkeyBinding(action: .twitchPreset(i), combo: nil)) }
         return out
     }
 
     /// Keeps the user's saved combos and adds defaults for actions that are
     /// new (a scene or app added since), without reusing a combo already taken.
-    public static func merge(saved: [HotkeyBinding], sceneCount: Int, appCount: Int) -> [HotkeyBinding] {
-        let defaults = defaults(sceneCount: sceneCount, appCount: appCount)
+    public static func merge(
+        saved: [HotkeyBinding], sceneCount: Int, appCount: Int, presetCount: Int = 0
+    ) -> [HotkeyBinding] {
+        let defaults = defaults(sceneCount: sceneCount, appCount: appCount, presetCount: presetCount)
         let savedByID = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var taken = Set(saved.compactMap(\.combo))
         return defaults.map { binding in

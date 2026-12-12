@@ -16,6 +16,8 @@ struct SettingsView: View {
                 .tabItem { Label("Hotkeys", systemImage: "keyboard") }
             SourcesSettingsView(store: model.store)
                 .tabItem { Label("OBS names", systemImage: "list.bullet.rectangle") }
+            TwitchSettingsView(twitch: model.twitch)
+                .tabItem { Label("Twitch", systemImage: "dot.radiowaves.left.and.right") }
         }
         .frame(width: 560, height: 460)
     }
@@ -189,6 +191,78 @@ struct AppsSettingsView: View {
         var s = store.settings
         change(&s)
         store.updateSettings(s)
+    }
+}
+
+// MARK: - Twitch
+
+struct TwitchSettingsView: View {
+    let twitch: TwitchStore
+    @State private var clientID = ""
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Client ID", text: $clientID)
+                    .font(.system(.body, design: .monospaced))
+                HStack {
+                    Spacer()
+                    Button("Save") { edit { $0.clientID = clientID.trimmingCharacters(in: .whitespaces) } }
+                        .disabled(clientID.trimmingCharacters(in: .whitespaces) == twitch.settings.clientID)
+                }
+            } header: {
+                Text("Twitch app")
+            } footer: {
+                Text(
+                    "Register an app at dev.twitch.tv/console with Client Type \"Public\" and OAuth redirect URL http://localhost, then paste its Client ID. No secret is needed."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Section {
+                switch twitch.auth {
+                case .signedIn(let user):
+                    HStack {
+                        Text("Signed in as \(user.displayName)")
+                        Spacer()
+                        Button("Sign out") { twitch.signOut() }
+                    }
+                case .waitingForApproval(let code):
+                    Text("Waiting for approval of code \(code.userCode). See the Twitch tab.")
+                case .connecting:
+                    Text("Connecting…")
+                case .signedOut:
+                    HStack {
+                        Text("Not signed in")
+                        Spacer()
+                        Button("Sign in with Twitch") { twitch.signIn() }
+                            .disabled(twitch.settings.clientID.isEmpty)
+                    }
+                }
+            } header: {
+                Text("Account")
+            } footer: {
+                Text("The sign-in is kept in your Keychain. Twitch ends it after 30 days without NeonDeck running.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(
+                    "Offer a preset when OBS switches to its scene",
+                    isOn: Binding(get: { twitch.settings.offerPresetOnScene }, set: { on in edit { $0.offerPresetOnScene = on } }))
+                Toggle(
+                    "Copy the Twitch category into the overlays' \"Now playing\"",
+                    isOn: Binding(get: { twitch.settings.syncNowPlaying }, set: { on in edit { $0.syncNowPlaying = on } }))
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { clientID = twitch.settings.clientID }
+    }
+
+    private func edit(_ change: (inout TwitchSettings) -> Void) {
+        var s = twitch.settings
+        change(&s)
+        twitch.updateSettings(s)
     }
 }
 

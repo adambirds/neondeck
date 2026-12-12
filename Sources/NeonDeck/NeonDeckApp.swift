@@ -11,7 +11,7 @@ struct NeonDeckApp: App {
 
     var body: some Scene {
         Window("NeonDeck", id: "deck") {
-            DeckView(store: model.store, appIcon: { AppCatalog.icon(bundleID: $0).map(Image.init(nsImage:)) })
+            DeckView(store: model.store, twitch: model.twitch, appIcon: { AppCatalog.icon(bundleID: $0).map(Image.init(nsImage:)) })
                 .frame(minWidth: 760, minHeight: 600)
                 .background(WindowLevelSetter(floating: model.store.settings.floatOnTop))
         }
@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @Observable
 final class AppModel {
     let store = DeckStore()
+    let twitch = TwitchStore()
     @ObservationIgnored let windows = WindowFinder()
     @ObservationIgnored let overlayServer = OverlayServer()
     @ObservationIgnored private var focusWatcher: FocusWatcher?
@@ -85,6 +86,11 @@ final class AppModel {
         hotkeys = center
         store.onHotkeysChanged = { [weak self] bindings in self?.registerHotkeys(bindings) }
         registerHotkeys(store.hotkeys)
+
+        twitch.deck = store
+        store.onProgramSceneChanged = { [weak self] scene in self?.twitch.programSceneChanged(scene) }
+        store.onTwitchHotkey = { [weak self] action in self?.twitch.runHotkey(action) }
+        twitch.start()
 
         store.start()
     }

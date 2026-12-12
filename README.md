@@ -21,6 +21,11 @@ OBS over obs-websocket v5 and sits on a spare monitor.
   cuts to BRB and mutes the mic.
 - **Overlay text**: edit the topic, now building, now playing, next stream
   and ticker, then **Push live** (⌘↩). The overlays update without a refresh.
+- **Twitch**: edit the stream title, category and tags (and content
+  labels), save **presets** to switch in one click or hotkey (optionally
+  offered when OBS changes scene), see viewers, followers and goal progress,
+  and drop markers, make clips, run ads, raid, shout out and post chat
+  announcements. See [Twitch](#twitch).
 - **Global hotkeys** that work from any app. Change them in Settings (⌘,).
 
 | Default hotkey | Action |
@@ -32,6 +37,8 @@ OBS over obs-websocket v5 and sits on a spare monitor.
 | ⌃⌥⌘P | Panic |
 | ⌃⌥⌘F | Toggle auto-follow |
 | ⌃⌥⌘B | Toggle background removal |
+| ⌃⌥⌘K | Twitch stream marker |
+| (unset) | Apply a Twitch preset (set one per preset in Settings) |
 
 ## Build and run
 
@@ -85,13 +92,44 @@ only). The CAGWA overlays' `common.js` connects to it and applies
 `{"type":"overlay","data":{...}}` messages to their `data-cfg` text and the
 ticker. Without NeonDeck running, the overlays fall back to `config.js`.
 
+## Twitch
+
+NeonDeck talks to the Twitch API as a **public client**, so it has no
+secret and signs in with Twitch's device code flow:
+
+1. Register an app at [dev.twitch.tv/console](https://dev.twitch.tv/console)
+   with Client Type **Public** and OAuth redirect URL `http://localhost`.
+2. Paste its Client ID in Settings → Twitch. It isn't a secret, but it's
+   yours, so it's kept in the app's settings, not in this repo.
+3. In the Twitch tab, **Sign in with Twitch**, open twitch.tv/activate and
+   approve the code NeonDeck shows.
+
+Tokens live in the Keychain (`NeonDeck.Twitch`). Twitch ends a public
+client's sign-in after 30 days unused; NeonDeck refreshes it while running
+and checks it hourly, as Twitch asks.
+
+Scopes requested: `channel:manage:broadcast` (title, category, tags,
+labels, markers), `clips:edit`, `channel:edit:commercial`,
+`channel:manage:raids`, `moderator:manage:shoutouts`,
+`moderator:manage:announcements`, `moderator:read:followers` and
+`channel:read:goals`.
+
+Goals are read-only in the Twitch API, so they're set up in the Twitch
+dashboard and NeonDeck shows their progress. Viewers, followers and goals
+refresh every 30 seconds. When the category changes, NeonDeck can copy it
+into the overlays' "Now playing" (Settings → Twitch).
+
+`TwitchKit` holds the API client and is shared, like `OBSKit`, so an iPad
+build gets Twitch too.
+
 ## Layout
 
 | Target | Platforms | What |
 | --- | --- | --- |
 | `OBSKit` | macOS, iOS | obs-websocket v5 client (auth, requests, events) |
-| `DeckCore` | macOS, iOS | `DeckStore` state and actions, settings, hotkey model |
-| `DeckUI` | macOS, iOS | SwiftUI deck, overlay editor and neon components |
+| `TwitchKit` | macOS, iOS | Twitch device-code sign-in and Helix API calls |
+| `DeckCore` | macOS, iOS | `DeckStore` and `TwitchStore` state and actions, settings, hotkey model |
+| `DeckUI` | macOS, iOS | SwiftUI deck, overlay editor, Twitch tab and neon components |
 | `MacSupport` | macOS | Window lookup, focus watching, Carbon hotkeys, overlay server, OBS config |
 | `NeonDeck` | macOS | App, menus and Settings window |
 
