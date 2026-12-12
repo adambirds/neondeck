@@ -42,6 +42,7 @@ public struct DeckView: View {
                         VStack(alignment: .leading, spacing: 22) {
                             scenesSection
                             codingSection
+                            cameraSection
                             HStack(alignment: .top, spacing: 22) {
                                 audioSection
                                 broadcastSection
@@ -249,9 +250,44 @@ public struct DeckView: View {
         }
     }
 
+    private var cameraSection: some View {
+        let modes: [(CameraMode, String, String, Color)] = [
+            (.camera, "Camera", "web.camera.fill", Neon.cyan),
+            (.avatar, "Avatar", "cpu", Neon.magenta),
+            (.off, "Off", "video.slash.fill", Neon.red),
+        ]
+        let moods: [(AvatarMood, String)] = [
+            (.happy, "face.smiling.inverse"), (.shocked, "exclamationmark.2"), (.angry, "flame.fill"),
+            (.smug, "sunglasses.fill"),
+        ]
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(
+                title: "CAMERA + AVATAR", accent: Neon.cyan,
+                trailing: hint(.cycleCamera).map { combo in
+                    AnyView(Text("CYCLE \(combo)").font(Neon.mono(11, weight: .bold)).foregroundStyle(Neon.dim))
+                })
+            HStack(spacing: 12) {
+                ForEach(modes, id: \.0) { mode, title, symbol, accent in
+                    NeonTile(
+                        title: title, icon: .symbol(symbol), accent: accent, active: store.cameraMode == mode, height: 76
+                    ) { store.setCameraMode(mode) }
+                }
+                Rectangle().fill(Neon.dim.opacity(0.3)).frame(width: 1, height: 60)
+                ForEach(moods, id: \.0) { mood, symbol in
+                    NeonTile(
+                        title: mood.name, icon: .symbol(symbol), accent: Neon.yellow, active: store.avatarMood == mood,
+                        hint: hint(.mood(mood)), height: 76
+                    ) { store.setMood(mood) }
+                    .disabled(store.cameraMode != .avatar)
+                    .opacity(store.cameraMode == .avatar ? 1 : 0.4)
+                }
+            }
+        }
+    }
+
     private var audioSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "AUDIO + CAM", accent: Neon.green)
+            SectionHeader(title: "AUDIO", accent: Neon.green)
             HStack(spacing: 12) {
                 NeonTile(
                     title: store.micMuted ? "Mic muted" : "Mic",
@@ -265,11 +301,6 @@ public struct DeckView: View {
                     accent: store.gameAudioMuted ? Neon.red : Neon.green, active: store.gameAudioMuted, height: 104,
                     action: store.toggleGameAudio
                 ) { MeterBar(level: store.gameLevel, muted: store.gameAudioMuted).padding(.horizontal, 6) }
-                NeonTile(
-                    title: store.webcamOn ? "Webcam" : "Cam off",
-                    icon: .symbol(store.webcamOn ? "web.camera.fill" : "video.slash.fill"),
-                    accent: store.webcamOn ? Neon.cyan : Neon.red, active: !store.webcamOn, height: 104,
-                    action: store.toggleWebcam)
                 if store.backgroundRemovalAvailable {
                     NeonTile(
                         title: store.backgroundRemovalOn ? "BG removed" : "BG shown",

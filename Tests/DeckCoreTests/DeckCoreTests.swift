@@ -92,7 +92,7 @@ import TwitchKit
 @Suite struct HotkeyTests {
     @Test func defaultsCoverScenesAppsAndControls() {
         let d = HotkeyBinding.defaults(sceneCount: 6, appCount: 3)
-        #expect(d.count == 6 + 3 + 6)
+        #expect(d.count == 6 + 3 + 11)
         #expect(Set(d.compactMap(\.combo)).count == d.count)  // no clashes
         #expect(d.first { $0.action == .toggleBackgroundRemoval }?.combo?.displayString == "⌃⌥⌘B")
         #expect(d.first?.combo?.displayString == "⌃⌥⌘1")
@@ -108,7 +108,7 @@ import TwitchKit
         #expect(merged.first { $0.action == .panic }?.combo == custom)
         #expect(merged.first { $0.action == .scene(0) }?.combo == nil)  // user cleared it
         #expect(merged.first { $0.action == .scene(1) }?.combo?.displayString == "⌃⌥⌘2")
-        #expect(merged.count == 2 + 1 + 6)
+        #expect(merged.count == 2 + 1 + 11)
     }
 
     @Test func mergeAddsBackgroundRemovalToOlderSavedHotkeys() {
@@ -229,5 +229,60 @@ import TwitchKit
         s.presets = [coding]
         let back = try JSONDecoder().decode(TwitchSettings.self, from: JSONEncoder().encode(s))
         #expect(back.presets == [coding])
+    }
+}
+
+@Suite struct AvatarTests {
+    let t0 = Date(timeIntervalSinceReferenceDate: 0)
+    let loud = VoiceDetector.level(forDB: -25)
+    let quiet = VoiceDetector.level(forDB: -55)
+
+    private func run(_ levels: [Double], step: TimeInterval = 0.05) -> [(talking: Bool, shouting: Bool)] {
+        var v = VoiceDetector(talkDB: -38, shoutDB: -12)
+        return levels.enumerated().map { i, level in v.update(level: level, at: t0.addingTimeInterval(Double(i) * step)) }
+    }
+
+    @Test func aKeyClickDoesNotTalk() {
+        // One 50 ms meter frame of noise, then quiet.
+        #expect(run([loud, quiet, quiet, quiet]).allSatisfy { !$0.talking })
+    }
+
+    @Test func sustainedSpeechTalksAndHoldsBetweenSyllables() {
+        let r = run([loud, loud, loud, quiet, quiet, loud, loud, quiet, quiet, quiet, quiet, quiet, quiet, quiet])
+        #expect(!r[1].talking)  // still within the onset
+        #expect(r[2].talking)
+        #expect(r[4].talking)  // held over the gap
+        #expect(r[6].talking)
+        #expect(!r[13].talking)  // quiet long enough to close
+    }
+
+    @Test func shoutingNeedsToBeLoudAndLasting() {
+        let shout = VoiceDetector.level(forDB: -6)
+        let r = run([shout, shout, shout, loud])
+        #expect(r[2].shouting && r[2].talking)
+        #expect(run([shout, quiet, quiet]).allSatisfy { !$0.shouting })
+    }
+
+    @Test func magnitudesUseAverageNotPeak() throws {
+        let json = try JSON.parse(#"[{"inputName":"Mic/Aux","inputLevelsMul":[[0.001,0.9,0.9],[0.002,0.8,0.8]]}]"#)
+        let peak = DeckFormat.meterLevels(json)["Mic/Aux"] ?? 0
+        let rms = DeckFormat.meterMagnitudes(json)["Mic/Aux"] ?? 0
+        #expect(peak > 0.9)
+        #expect(rms < 0.15)  // 0.002 is about -54 dB
+    }
+
+    @Test func avatarSettingsDefaultForOlderSaves() throws {
+        let s = try JSONDecoder().decode(DeckSettings.self, from: Data("{}".utf8))
+        #expect(s.avatarSource == "Avatar")
+        #expect(s.avatarStyle == "robot")
+        #expect(s.avatarTalkDB == -38)
+        #expect(s.avatarSleepsOnBRB)
+    }
+
+    @Test func moodHotkeysDefault() {
+        let d = HotkeyBinding.defaults(sceneCount: 6, appCount: 3)
+        #expect(d.first { $0.action == .mood(.happy) }?.combo?.displayString == "⌃⌥⌘H")
+        #expect(d.first { $0.action == .cycleCamera }?.combo?.displayString == "⌃⌥⌘C")
+        #expect(Set(d.compactMap(\.combo)).count == d.compactMap(\.combo).count)
     }
 }

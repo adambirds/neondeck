@@ -16,6 +16,8 @@ struct SettingsView: View {
                 .tabItem { Label("Hotkeys", systemImage: "keyboard") }
             SourcesSettingsView(store: model.store)
                 .tabItem { Label("OBS names", systemImage: "list.bullet.rectangle") }
+            AvatarSettingsView(store: model.store)
+                .tabItem { Label("Avatar", systemImage: "cpu") }
             TwitchSettingsView(twitch: model.twitch)
                 .tabItem { Label("Twitch", systemImage: "dot.radiowaves.left.and.right") }
         }
@@ -191,6 +193,103 @@ struct AppsSettingsView: View {
         var s = store.settings
         change(&s)
         store.updateSettings(s)
+    }
+}
+
+// MARK: - Avatar
+
+struct AvatarSettingsView: View {
+    let store: DeckStore
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Avatar", selection: binding(\.avatarStyle)) {
+                    Text("Neon bot").tag("robot")
+                    Text("Combat penguin").tag("penguin")
+                    Text("Adam").tag("adam")
+                }
+                LabeledContent("Mic now") {
+                    LevelBar(
+                        level: store.avatar.level, talk: VoiceDetector.level(forDB: store.settings.avatarTalkDB),
+                        shout: VoiceDetector.level(forDB: store.settings.avatarShoutDB))
+                }
+                LabeledContent("State") {
+                    Text(stateText).foregroundStyle(.secondary)
+                }
+                slider("Talking above", \.avatarTalkDB, range: -60...(-10))
+                slider("Shouting above", \.avatarShoutDB, range: -40...0)
+            } header: {
+                Text("Voice")
+            } footer: {
+                Text(
+                    "Uses the mic's average loudness after OBS's filters, so add Noise Suppression to the mic in OBS. Sound has to last about a tenth of a second to count, so key clicks and bumps are ignored. Speak normally and set \"Talking above\" just under where the meter sits."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Section {
+                Stepper(
+                    store.settings.moodSeconds == 0 ? "Moods stay until cleared" : "Moods last \(Int(store.settings.moodSeconds)) s",
+                    value: binding(\.moodSeconds), in: 0...30, step: 1)
+                Toggle("Fall asleep on the BRB scene", isOn: binding(\.avatarSleepsOnBRB))
+                Toggle("Look happy when someone follows on Twitch", isOn: binding(\.avatarHappyOnFollow))
+            } header: {
+                Text("Moods")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var stateText: String {
+        let a = store.avatar
+        if a.sleeping { return "Asleep" }
+        if a.muted { return "Muted" }
+        if a.shouting { return "Shouting" }
+        if a.talking { return "Talking" }
+        return "Quiet"
+    }
+
+    private func binding<T>(_ key: WritableKeyPath<DeckSettings, T>) -> Binding<T> {
+        Binding(
+            get: { store.settings[keyPath: key] },
+            set: { value in
+                var s = store.settings
+                s[keyPath: key] = value
+                store.updateSettings(s)
+            })
+    }
+
+    private func slider(_ title: String, _ key: WritableKeyPath<DeckSettings, Double>, range: ClosedRange<Double>)
+        -> some View
+    {
+        LabeledContent(title) {
+            HStack {
+                Slider(value: binding(key), in: range, step: 1)
+                Text("\(Int(store.settings[keyPath: key])) dB").monospacedDigit().frame(width: 56, alignment: .trailing)
+            }
+        }
+    }
+}
+
+/// A level meter with marks for the talk and shout thresholds.
+struct LevelBar: View {
+    let level: Double
+    let talk: Double
+    let shout: Double
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 3).fill(Color.black.opacity(0.35))
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(level >= shout ? Color.pink : level >= talk ? Color.green : Color.gray)
+                    .frame(width: geo.size.width * level)
+                Rectangle().fill(Color.green).frame(width: 2).offset(x: geo.size.width * talk)
+                Rectangle().fill(Color.pink).frame(width: 2).offset(x: geo.size.width * shout)
+            }
+        }
+        .frame(width: 220, height: 12)
     }
 }
 
@@ -375,6 +474,8 @@ struct SourcesSettingsView: View {
                 TextField("Webcam source", text: $draft.webcamSource)
                 TextField("Webcam background removal filter", text: $draft.backgroundFilter)
                 TextField("Full desktop capture", text: $draft.desktopSource)
+                TextField("Avatar overlay", text: $draft.avatarSource)
+                TextField("Camera background", text: $draft.cameraBackgroundSource)
             } header: {
                 Text("Sources")
             }
@@ -391,6 +492,8 @@ struct SourcesSettingsView: View {
                     s.webcamSource = draft.webcamSource
                     s.backgroundFilter = draft.backgroundFilter
                     s.desktopSource = draft.desktopSource
+                    s.avatarSource = draft.avatarSource
+                    s.cameraBackgroundSource = draft.cameraBackgroundSource
                     store.updateSettings(s)
                 }
                 .keyboardShortcut(.defaultAction)

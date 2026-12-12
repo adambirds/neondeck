@@ -15,6 +15,10 @@ public enum HotkeyAction: Codable, Sendable, Hashable, Identifiable {
     case twitchMarker
     /// Applies the nth Twitch preset (0-based).
     case twitchPreset(Int)
+    /// Steps through camera, avatar and off.
+    case cycleCamera
+    /// Pulls an avatar mood (pressing it again clears it).
+    case mood(AvatarMood)
 
     public var id: String {
         switch self {
@@ -27,6 +31,8 @@ public enum HotkeyAction: Codable, Sendable, Hashable, Identifiable {
         case .toggleBackgroundRemoval: return "bgremoval"
         case .twitchMarker: return "twitch.marker"
         case .twitchPreset(let i): return "twitch.preset.\(i)"
+        case .cycleCamera: return "camera.cycle"
+        case .mood(let mood): return "mood.\(mood.rawValue)"
         }
     }
 }
@@ -92,8 +98,9 @@ public struct HotkeyBinding: Codable, Sendable, Hashable, Identifiable {
 
     /// Defaults: ⌃⌥⌘1–9 for scenes, ⌃⌥1–9 for apps, ⌃⌥0 for the full
     /// desktop, ⌃⌥⌘ M / P / F / B for mic, panic, auto-follow and
-    /// background removal, and ⌃⌥⌘K for a Twitch stream marker. Twitch
-    /// presets start without a combo.
+    /// background removal, ⌃⌥⌘K for a Twitch stream marker, ⌃⌥⌘C to cycle
+    /// camera / avatar / off, and ⌃⌥⌘ H / O / A / S for the avatar's happy,
+    /// shocked, angry and smug moods. Twitch presets start without a combo.
     public static func defaults(sceneCount: Int, appCount: Int, presetCount: Int = 0) -> [HotkeyBinding] {
         let hyper = KeyCombo.control | KeyCombo.option | KeyCombo.command
         let ctrlOpt = KeyCombo.control | KeyCombo.option
@@ -110,6 +117,11 @@ public struct HotkeyBinding: Codable, Sendable, Hashable, Identifiable {
         out.append(HotkeyBinding(action: .toggleAutoFollow, combo: KeyCombo(keyCode: 3, modifiers: hyper)))
         out.append(HotkeyBinding(action: .toggleBackgroundRemoval, combo: KeyCombo(keyCode: 11, modifiers: hyper)))
         out.append(HotkeyBinding(action: .twitchMarker, combo: KeyCombo(keyCode: 40, modifiers: hyper)))
+        out.append(HotkeyBinding(action: .cycleCamera, combo: KeyCombo(keyCode: 8, modifiers: hyper)))  // C
+        let moodKeys: [AvatarMood: UInt32] = [.happy: 4, .shocked: 31, .angry: 0, .smug: 1]  // H O A S
+        for mood in AvatarMood.allCases {
+            out.append(HotkeyBinding(action: .mood(mood), combo: KeyCombo(keyCode: moodKeys[mood]!, modifiers: hyper)))
+        }
         for i in 0..<presetCount { out.append(HotkeyBinding(action: .twitchPreset(i), combo: nil)) }
         return out
     }

@@ -12,8 +12,12 @@ OBS over obs-websocket v5 and sits on a spare monitor.
   the front. With several screens, apps' windows come from your **stream
   screen**, so windows on other screens stay off stream; right-click an app
   tile to **pin** any of its windows, on any screen.
-- **Audio + cam**: mute the mic and game audio (with live meters) and hide
-  the webcam in every scene at once. Turn the webcam's background removal
+- **Camera + avatar**: show the webcam, the PNGtuber **avatar** or neither
+  in every scene at once (⌃⌥⌘C cycles). The avatar's mouth follows your
+  voice, it shouts when you're loud, shows a muted badge, falls asleep on
+  BRB, and pulls moods from the deck or hotkeys (happy, shocked, angry,
+  smug), or happy by itself when someone follows. See [Avatar](#avatar).
+- **Audio**: mute the mic and game audio (with live meters). Turn the webcam's background removal
   ([obs-backgroundremoval](https://github.com/royshil/obs-backgroundremoval)
   filter, named `Background Removal`) on or off; the tile only appears when
   the webcam has that filter.
@@ -38,6 +42,8 @@ OBS over obs-websocket v5 and sits on a spare monitor.
 | ⌃⌥⌘F | Toggle auto-follow |
 | ⌃⌥⌘B | Toggle background removal |
 | ⌃⌥⌘K | Twitch stream marker |
+| ⌃⌥⌘C | Camera → avatar → off |
+| ⌃⌥⌘H / O / A / S | Avatar mood: happy / shocked / angry / smug |
 | (unset) | Apply a Twitch preset (set one per preset in Settings) |
 
 ## Build and run
@@ -97,7 +103,20 @@ only). The CAGWA overlays' `common.js` connects to it and applies
 `{"type":"overlay","data":{...}}` messages to their `data-cfg` text and the
 ticker. Without NeonDeck running, the overlays fall back to `config.js`.
 
-## Twitch
+## Avatar
+
+The avatar is `avatar.html` in the overlays, an OBS browser source named
+`Avatar` placed over the webcam in each scene. NeonDeck shows and hides it
+(with the webcam and the neon camera background) and sends its state over
+the overlay link as `{"type":"avatar","data":{...}}` whenever it changes.
+
+Talking is worked out from the mic's **average** (RMS) loudness as OBS
+meters it, after the mic's filters, so give the mic OBS's Noise
+Suppression filter. Sound has to last about 90 ms before it counts, so key
+clicks and knocks don't move the mouth, and the mouth stays open for
+250 ms between syllables. Set the talk and shout levels in Settings →
+Avatar, which has a live meter.
+
 
 NeonDeck talks to the Twitch API as a **public client**, so it has no
 secret and signs in with Twitch's device code flow:

@@ -15,6 +15,7 @@ public protocol WindowProviding: AnyObject {
 @MainActor
 public protocol OverlayPublishing: AnyObject {
     func publish(_ state: OverlayState)
+    func publishAvatar(_ state: AvatarState)
 }
 
 public enum DeckError: Error, LocalizedError, Equatable {
@@ -53,6 +54,11 @@ public final class DeckStore {
     public private(set) var micLevel = 0.0
     public private(set) var gameLevel = 0.0
     public private(set) var webcamOn = false
+    /// Camera, avatar or neither in the webcam's spot.
+    public private(set) var cameraMode = CameraMode.camera
+    public private(set) var avatarMood: AvatarMood?
+    /// What the avatar overlay is showing.
+    public private(set) var avatar = AvatarState()
     /// Whether the webcam has the background removal filter at all.
     public private(set) var backgroundRemovalAvailable = false
     public private(set) var backgroundRemovalOn = false
@@ -76,7 +82,10 @@ public final class DeckStore {
     /// Set on the Mac. Without it, window switches are relayed through OBS.
     @ObservationIgnored public weak var windows: WindowProviding?
     @ObservationIgnored public weak var overlayPublisher: OverlayPublishing? {
-        didSet { overlayPublisher?.publish(overlay.cleaned) }
+        didSet {
+            overlayPublisher?.publish(overlay.cleaned)
+            overlayPublisher?.publishAvatar(avatar)
+        }
     }
     /// Turns connection settings into an endpoint. The Mac replaces this to
     /// read OBS's own WebSocket config.
@@ -104,6 +113,9 @@ public final class DeckStore {
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var wantsConnection = false
+    @ObservationIgnored private var voice = VoiceDetector()
+    @ObservationIgnored private var rawMicLevel = 0.0
+    @ObservationIgnored private var moodTask: Task<Void, Never>?
 
     public init(persistence: DeckPersistence = DeckPersistence(), obs: OBSClient = OBSClient()) {
         self.persistence = persistence
@@ -116,6 +128,8 @@ public final class DeckStore {
         self.hotkeys =
             persistence.load([HotkeyBinding].self, key: DeckPersistence.Key.hotkeys)
             ?? HotkeyBinding.defaults(sceneCount: 6, appCount: settings.apps.count)
+        voice = VoiceDetector(talkDB: settings.avatarTalkDB, shoutDB: settings.avatarShoutDB)
+        avatar.style = settings.avatarStyle
         obs.onStateChange = { [weak self] state in self?.connectionChanged(state) }
         obs.onEvent = { [weak self] event in self?.handle(event) }
     }
@@ -247,6 +261,8 @@ public final class DeckStore {
 
     private func recomputeDerived() {
         webcamOn = items.values.joined().contains { $0.source == settings.webcamSource && $0.enabled }
+        let avatarOn = items.values.joined().contains { $0.source == settings.avatarSource && $0.enabled }
+        cameraMode = webcamOn ? .camera : (avatarOn ? .avatar : .off)
         let shown = (items[settings.codingScene] ?? [])
             .filter { $0.enabled && settings.captureSources.contains($0.source) }
             .max { $0.index < $1.index }
@@ -278,6 +294,7 @@ public final class DeckStore {
         case "CurrentProgramSceneChanged":
             programScene = d["sceneName"]?.string
             if let scene = programScene { onProgramSceneChanged?(scene) }
+            updateAvatar()
         case "SceneListChanged":
             applySceneList(d["scenes"] ?? [])
             Task { try? await loadAllItems(); mergeHotkeys() }
@@ -294,7 +311,10 @@ public final class DeckStore {
             }
         case "InputMuteStateChanged":
             let muted = d["inputMuted"]?.bool ?? false
-            if d["inputName"]?.string == settings.micInput { micMuted = muted }
+            if d["inputName"]?.string == settings.micInput {
+                micMuted = muted
+                updateAvatar()
+            }
             if d["inputName"]?.string == settings.gameAudioInput { gameAudioMuted = muted }
         case "InputVolumeMeters":
             let levels = DeckFormat.meterLevels(d["inputs"] ?? [])
@@ -302,6 +322,8 @@ public final class DeckStore {
             let game = levels[settings.gameAudioInput] ?? 0
             if abs(mic - micLevel) > 0.01 { micLevel = mic }
             if abs(game - gameLevel) > 0.01 { gameLevel = game }
+            rawMicLevel = DeckFormat.meterMagnitudes(d["inputs"] ?? [])[settings.micInput] ?? 0
+            updateAvatar()
         case "StreamStateChanged":
             stream.active = d["outputActive"]?.bool ?? false
         case "RecordStateChanged":
@@ -387,6 +409,69 @@ public final class DeckStore {
         run {
             for (scene, id) in targets { try await self.setEnabled(scene, id, show) }
         }
+    }
+
+    /// Shows the webcam, the avatar or neither in every scene. The neon
+    /// background behind them shows with either and hides with neither.
+    public func setCameraMode(_ mode: CameraMode) {
+        var changes: [(String, Int, Bool)] = []
+        for (scene, list) in items {
+            for item in list {
+                let wanted: Bool
+                switch item.source {
+                case settings.webcamSource: wanted = mode == .camera
+                case settings.avatarSource: wanted = mode == .avatar
+                case settings.cameraBackgroundSource: wanted = mode != .off
+                default: continue
+                }
+                if item.enabled != wanted { changes.append((scene, item.id, wanted)) }
+            }
+        }
+        if mode == .avatar, !items.values.joined().contains(where: { $0.source == settings.avatarSource }) {
+            show("OBS has no \"\(settings.avatarSource)\" source in the deck scenes", isError: true)
+            return
+        }
+        // Show the new source before hiding the old, so the box is never empty.
+        changes.sort { $0.2 && !$1.2 }
+        run {
+            for (scene, id, on) in changes { try await self.setEnabled(scene, id, on) }
+            self.show(mode == .camera ? "Camera on" : mode == .avatar ? "Avatar on" : "Camera and avatar off")
+        }
+    }
+
+    public func cycleCamera() {
+        let all = CameraMode.allCases
+        setCameraMode(all[(all.firstIndex(of: cameraMode)! + 1) % all.count])
+    }
+
+    /// Pulls a mood on the avatar; the same mood again clears it. Lasts
+    /// `moodSeconds` unless that is 0.
+    public func setMood(_ mood: AvatarMood?, toggle: Bool = true) {
+        moodTask?.cancel()
+        avatarMood = toggle && mood == avatarMood ? nil : mood
+        updateAvatar()
+        guard avatarMood != nil, settings.moodSeconds > 0 else { return }
+        let seconds = settings.moodSeconds
+        moodTask = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            avatarMood = nil
+            updateAvatar()
+        }
+    }
+
+    /// Works out the avatar's state from the mic, mute, scene and mood, and
+    /// sends it to the overlay when it changes.
+    private func updateAvatar(now: Date = Date()) {
+        let (talking, shouting) = voice.update(level: rawMicLevel, at: now)
+        let sleeping = settings.avatarSleepsOnBRB && programScene == settings.brbScene
+        let next = AvatarState(
+            style: settings.avatarStyle, level: (rawMicLevel * 50).rounded() / 50,
+            talking: talking && !micMuted, shouting: shouting && !micMuted, muted: micMuted, sleeping: sleeping,
+            expression: avatarMood?.rawValue)
+        guard next != avatar else { return }
+        avatar = next
+        overlayPublisher?.publishAvatar(next)
     }
 
     /// Turns the webcam's background removal filter on or off.
@@ -531,6 +616,8 @@ public final class DeckStore {
         case .toggleAutoFollow: toggleAutoFollow()
         case .toggleBackgroundRemoval: toggleBackgroundRemoval()
         case .twitchMarker, .twitchPreset: onTwitchHotkey?(action)
+        case .cycleCamera: cycleCamera()
+        case .mood(let mood): setMood(mood)
         }
     }
 
@@ -670,6 +757,9 @@ public final class DeckStore {
                 Task { await refreshBackgroundFilter() }
             }
             if old.desktopSource != new.desktopSource { Task { await refreshDesktopDisplay() } }
+            voice.talkDB = new.avatarTalkDB
+            voice.shoutDB = new.avatarShoutDB
+            updateAvatar()
             if old.apps != new.apps { refreshWindows() }
         }
     }
@@ -728,6 +818,8 @@ public final class DeckStore {
         case .toggleAutoFollow: return "Toggle auto-follow"
         case .toggleBackgroundRemoval: return "Toggle background removal"
         case .twitchMarker: return "Twitch: stream marker"
+        case .cycleCamera: return "Camera / avatar / off"
+        case .mood(let mood): return "Avatar mood: \(mood.name)"
         case .twitchPreset(let i):
             return twitchPresetNames.indices.contains(i) ? "Twitch preset: \(twitchPresetNames[i])" : "Twitch preset \(i + 1)"
         }
