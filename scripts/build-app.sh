@@ -50,8 +50,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# Sign with a real identity when there is one, so macOS sees the same app
+# after every rebuild: Keychain "Always Allow" and Screen Recording access
+# then stick. Set CODESIGN_IDENTITY to choose one, or "-" for ad-hoc.
+IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
+  | awk -F'"' '/Apple Development|Developer ID Application/ { print $2; exit }')}"
+IDENTITY="${IDENTITY:--}"
 xattr -cr "$APP"
-codesign --force --sign - "$APP"
+codesign --force --sign "$IDENTITY" "$APP"
+[ "$IDENTITY" = "-" ] && echo "Signed ad-hoc (no signing identity found)" || echo "Signed with a local identity"
 rm -rf dist/NeonDeck.app
 mkdir -p dist
 ditto "$APP" dist/NeonDeck.app
