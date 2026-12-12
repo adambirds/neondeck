@@ -33,7 +33,8 @@ OBS over obs-websocket v5 and sits on a spare monitor.
 
 ## Build and run
 
-Needs macOS 14+ and Xcode (Swift 6).
+The app targets macOS 14 or later. To build from source, use Xcode 26 or
+later (Swift 6.2 or later).
 
 ```bash
 ./scripts/build-app.sh            # builds dist/NeonDeck.app
