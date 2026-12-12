@@ -91,3 +91,8 @@ manual connection (host, port and password) and a touch-sized layout.
 ## Fonts
 
 Orbitron is bundled under the SIL Open Font License (`Resources/Fonts/OFL.txt`).
+
+## Licence
+
+NeonDeck is released under the [MIT License](LICENSE). The bundled Orbitron
+font keeps its own SIL Open Font License.
