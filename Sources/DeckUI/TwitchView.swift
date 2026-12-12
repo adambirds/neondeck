@@ -96,7 +96,7 @@ struct TwitchView: View {
                         statsSection(user)
                         actionsSection
                     }
-                    .frame(width: 300)
+                    .frame(width: 330)
                 }
             }
             .padding(.bottom, 80)
@@ -317,7 +317,8 @@ struct TwitchView: View {
 
     private func statsSection(_ user: TwitchUser) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: user.displayName.uppercased(), accent: Neon.cyan)
+            SectionHeader(title: "CHANNEL", accent: Neon.cyan)
+            Text(user.displayName).font(Neon.display(13, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.6)
             HStack(spacing: 12) {
                 stat("Viewers", twitch.viewers.map(String.init) ?? "Offline", color: twitch.isLive ? Neon.red : Neon.dim)
                 stat("Followers", twitch.followers.map(String.init) ?? "–", color: Neon.cyan)
@@ -386,7 +387,7 @@ struct TwitchView: View {
                 .labelsHidden()
                 .frame(width: 80)
                 HoldButton(
-                    title: "Run ad", subtitle: "Hold to start a \(adLength)s break", symbol: "megaphone.fill",
+                    title: "Run ad", subtitle: "Hold for a \(adLength)s break", symbol: "megaphone.fill",
                     accent: Neon.yellow, active: false
                 ) { twitch.runAd(seconds: adLength) }
             }
@@ -399,12 +400,12 @@ struct TwitchView: View {
                     Button("Cancel raid") { twitch.cancelRaid() }
                 }
             } else {
-                HStack {
-                    NeonTextField(text: $raidLogin, placeholder: "Raid channel")
+                VStack(spacing: 8) {
+                    NeonTextField(text: $raidLogin, placeholder: "Channel to raid")
                     HoldButton(
-                        title: "Raid", subtitle: "Hold", symbol: "person.3.fill", accent: Neon.red, active: false
+                        title: "Raid", subtitle: raidLogin.isEmpty ? "Enter a channel" : "Hold to raid \(raidLogin)",
+                        symbol: "person.3.fill", accent: Neon.red, active: false
                     ) { twitch.raid(raidLogin) }
-                    .frame(width: 120)
                     .disabled(raidLogin.isEmpty)
                 }
                 .disabled(!twitch.isLive)

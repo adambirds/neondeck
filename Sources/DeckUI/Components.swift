@@ -11,6 +11,8 @@ struct SectionHeader: View {
             Text("// \(title)")
                 .font(Neon.mono(12, weight: .bold))
                 .tracking(3)
+                .lineLimit(1)
+                .fixedSize()
                 .foregroundStyle(accent)
                 .shadow(color: accent.opacity(0.8), radius: 6)
             LinearGradient(colors: [accent.opacity(0.6), .clear], startPoint: .leading, endPoint: .trailing)
