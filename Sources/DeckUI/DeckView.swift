@@ -161,17 +161,55 @@ public struct DeckView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 12)], spacing: 12) {
                 ForEach(Array(store.settings.apps.enumerated()), id: \.element.id) { i, app in
                     let target = ViewTarget.app(bundleID: app.bundleID)
+                    let pinned = store.pinnedWindows[app.bundleID]
+                    let active = store.currentView == target
                     NeonTile(
                         title: app.name, icon: appIcon(app.bundleID).map(TileIcon.image) ?? .symbol("macwindow"),
-                        accent: Neon.magenta, active: store.currentView == target, busy: store.busyView == target,
-                        hint: hint(.app(i))
-                    ) { store.selectView(target) }
+                        accent: Neon.magenta, active: active, busy: store.busyView == target,
+                        hint: hint(.app(i)), action: { store.selectView(target) }
+                    ) {
+                        if pinned != nil {
+                            Label("PINNED", systemImage: "pin.fill")
+                                .font(Neon.mono(9, weight: .bold))
+                                .foregroundStyle(active ? Color.black.opacity(0.7) : Neon.magenta)
+                        }
+                    }
+                    .contextMenu { if store.canSwitchWindows { windowMenu(app) } }
+                    .help(store.canSwitchWindows ? "Right-click to pin one of its windows" : "")
                 }
                 NeonTile(
                     title: "Full desktop", icon: .symbol("display"), accent: Neon.violet,
                     active: store.currentView == .desktop, busy: store.busyView == .desktop, hint: hint(.desktop)
                 ) { store.selectView(.desktop) }
             }
+        }
+    }
+
+    /// Lists an app's windows so one can be pinned to the stream.
+    @ViewBuilder
+    private func windowMenu(_ app: CaptureApp) -> some View {
+        let windows = (store.appWindows[app.bundleID] ?? []).filter(\.onScreen)
+        let pinned = store.pinnedWindows[app.bundleID]
+        if windows.isEmpty {
+            Text("No open \(app.name) windows")
+        } else {
+            Section("Pin a window on stream") {
+                ForEach(windows) { window in
+                    Button {
+                        store.pin(window, bundleID: app.bundleID)
+                    } label: {
+                        if window.id == pinned {
+                            Label(window.label, systemImage: "pin.fill")
+                        } else {
+                            Text(window.label)
+                        }
+                    }
+                }
+            }
+        }
+        if pinned != nil {
+            Divider()
+            Button("Unpin: pick the window automatically") { store.unpin(bundleID: app.bundleID) }
         }
     }
 

@@ -3,13 +3,16 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-APP="dist/NeonDeck.app"
+# Assemble and sign outside the checkout: synced folders such as Documents
+# keep adding Finder metadata to the bundle, which codesign rejects.
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+APP="$STAGE/NeonDeck.app"
 VERSION="$(git describe --tags --always 2>/dev/null || echo 0.1.0)"
 
 swift build -c release --product NeonDeck
 BIN="$(swift build -c release --show-bin-path)/NeonDeck"
 
-rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/NeonDeck"
 cp Resources/Fonts/Orbitron.ttf Resources/Fonts/OFL.txt "$APP/Contents/Resources/"
@@ -49,11 +52,15 @@ PLIST
 
 xattr -cr "$APP"
 codesign --force --sign - "$APP"
-echo "Built $APP"
+rm -rf dist/NeonDeck.app
+mkdir -p dist
+ditto "$APP" dist/NeonDeck.app
+echo "Built dist/NeonDeck.app"
 
 if [ "${1:-}" = "--install" ]; then
   mkdir -p "$HOME/Applications"
   rm -rf "$HOME/Applications/NeonDeck.app"
-  cp -R "$APP" "$HOME/Applications/"
+  ditto "$APP" "$HOME/Applications/NeonDeck.app"
+  codesign --verify --strict "$HOME/Applications/NeonDeck.app"
   echo "Installed to ~/Applications/NeonDeck.app"
 fi
