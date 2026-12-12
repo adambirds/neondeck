@@ -64,6 +64,21 @@ public struct DeckSettings: Codable, Sendable, Equatable {
     public var floatOnTop = false
     /// Where app windows are taken from unless one is pinned.
     public var streamScreen = StreamScreen.desktopCapture
+    /// The avatar overlay (avatar.html), placed over the webcam in each scene.
+    public var avatarSource = "Avatar"
+    /// The neon background behind the webcam and avatar (cam-bg.html).
+    public var cameraBackgroundSource = "OVL Cam BG"
+    /// Which avatar avatar.html draws.
+    public var avatarStyle = "robot"
+    /// Louder than this (dBFS) counts as talking, and this as shouting.
+    public var avatarTalkDB = -38.0
+    public var avatarShoutDB = -12.0
+    /// How long a mood stays on; 0 keeps it until cleared.
+    public var moodSeconds = 6.0
+    /// Fall asleep while the BRB scene is live.
+    public var avatarSleepsOnBRB = true
+    /// Look happy for a moment when someone follows on Twitch.
+    public var avatarHappyOnFollow = true
 
     public init() {}
 
@@ -105,6 +120,15 @@ public struct DeckSettings: Codable, Sendable, Equatable {
             try c.decodeIfPresent(Bool.self, forKey: .appButtonsSwitchScene) ?? d.appButtonsSwitchScene
         floatOnTop = try c.decodeIfPresent(Bool.self, forKey: .floatOnTop) ?? d.floatOnTop
         streamScreen = try c.decodeIfPresent(StreamScreen.self, forKey: .streamScreen) ?? d.streamScreen
+        avatarSource = try c.decodeIfPresent(String.self, forKey: .avatarSource) ?? d.avatarSource
+        cameraBackgroundSource =
+            try c.decodeIfPresent(String.self, forKey: .cameraBackgroundSource) ?? d.cameraBackgroundSource
+        avatarStyle = try c.decodeIfPresent(String.self, forKey: .avatarStyle) ?? d.avatarStyle
+        avatarTalkDB = try c.decodeIfPresent(Double.self, forKey: .avatarTalkDB) ?? d.avatarTalkDB
+        avatarShoutDB = try c.decodeIfPresent(Double.self, forKey: .avatarShoutDB) ?? d.avatarShoutDB
+        moodSeconds = try c.decodeIfPresent(Double.self, forKey: .moodSeconds) ?? d.moodSeconds
+        avatarSleepsOnBRB = try c.decodeIfPresent(Bool.self, forKey: .avatarSleepsOnBRB) ?? d.avatarSleepsOnBRB
+        avatarHappyOnFollow = try c.decodeIfPresent(Bool.self, forKey: .avatarHappyOnFollow) ?? d.avatarHappyOnFollow
     }
 }
 

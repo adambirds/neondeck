@@ -28,6 +28,19 @@ public enum DeckFormat {
         return out
     }
 
+    /// Like `meterLevels`, but from each channel's average loudness (RMS)
+    /// rather than its peak, so short clicks and knocks barely register.
+    /// The avatar uses this to tell speech from keyboard noise.
+    public static func meterMagnitudes(_ inputs: JSON) -> [String: Double] {
+        var out: [String: Double] = [:]
+        for input in inputs.array ?? [] {
+            guard let name = input["inputName"]?.string else { continue }
+            let rms = (input["inputLevelsMul"]?.array ?? []).compactMap { $0[0]?.double }
+            out[name] = meterLevel(peak: rms.max() ?? 0)
+        }
+        return out
+    }
+
     /// An SF Symbol for a scene, picked from words in its name.
     public static func symbol(forScene name: String) -> String {
         let n = name.lowercased()

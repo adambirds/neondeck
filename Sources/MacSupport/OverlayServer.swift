@@ -18,6 +18,7 @@ public final class OverlayServer: OverlayPublishing {
     private var listener: NWListener?
     private var clients: [ObjectIdentifier: NWConnection] = [:]
     private var latest: Data?
+    private var latestAvatar: Data?
 
     public init(port: UInt16 = OverlayServer.defaultPort) {
         self.port = port
@@ -48,8 +49,15 @@ public final class OverlayServer: OverlayPublishing {
     }
 
     public func publish(_ state: OverlayState) {
-        guard let data = try? JSONEncoder().encode(OverlayMessage(data: state)) else { return }
+        guard let data = try? JSONEncoder().encode(OverlayMessage(type: "overlay", data: state)) else { return }
         latest = data
+        for c in clients.values { send(data, to: c) }
+    }
+
+    /// Sends the avatar's state (many times a second while talking).
+    public func publishAvatar(_ state: AvatarState) {
+        guard let data = try? JSONEncoder().encode(OverlayMessage(type: "avatar", data: state)) else { return }
+        latestAvatar = data
         for c in clients.values { send(data, to: c) }
     }
 
@@ -63,6 +71,7 @@ public final class OverlayServer: OverlayPublishing {
                 switch state {
                 case .ready:
                     if let latest = self.latest { self.send(latest, to: connection) }
+                    if let avatar = self.latestAvatar { self.send(avatar, to: connection) }
                 case .failed, .cancelled:
                     self.clients.removeValue(forKey: key)
                     self.updateCount()
@@ -101,9 +110,10 @@ public final class OverlayServer: OverlayPublishing {
     }
 }
 
-/// What the overlay pages receive: {"type":"overlay","data":{...}}.
-struct OverlayMessage: Encodable {
-    let type = "overlay"
-    let data: OverlayState
+/// What the overlay pages receive: {"type":"overlay","data":{...}} for the
+/// text and {"type":"avatar","data":{...}} for the avatar.
+struct OverlayMessage<Payload: Encodable>: Encodable {
+    let type: String
+    let data: Payload
 }
 #endif

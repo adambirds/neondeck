@@ -200,7 +200,11 @@ public final class TwitchStore {
         guard let user else { return }
         do {
             viewers = try await client.viewerCount(user.id)
-            followers = try await client.followerCount(user.id)
+            let count = try await client.followerCount(user.id)
+            if let before = followers, count > before, let deck, deck.settings.avatarHappyOnFollow {
+                deck.setMood(.happy, toggle: false)
+            }
+            followers = count
             goals = try await client.goals(user.id)
         } catch {
             handleSignedOut(error)
