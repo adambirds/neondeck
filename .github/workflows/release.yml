@@ -1,0 +1,26 @@
+name: Release
+
+# Push a version tag (git tag v1.2.0 && git push origin v1.2.0) to build,
+# sign, notarise and publish NeonDeck. Installed copies update from the
+# release's appcast.xml.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    # Shared workflow, pinned to a reviewed commit.
+    uses: adb-software-solutions/github-actions-workflows/.github/workflows/macos-app-release.yml@fdbffaf9fc2d79bb5332abd25c3c39fb9685800d
+    with:
+      app-name: NeonDeck
+      app-path: dist/NeonDeck.app
+      build-command: ./scripts/build-app.sh --release
+      # Identifiers, not secrets: the release identity and Infisical projects.
+      infisical-identity-id: 6f5e4252-fb1c-4831-9b88-173fff6a87bf
+      infisical-signing-project-id: afd5dd63-0b14-46c5-9a92-b7aeaa2ceffc
+      infisical-application-project-id: be7df46e-5ac4-4e8d-996a-036f1fd487f5
