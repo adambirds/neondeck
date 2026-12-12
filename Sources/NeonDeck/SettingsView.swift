@@ -5,6 +5,7 @@ import SwiftUI
 
 struct SettingsView: View {
     let model: AppModel
+    let updates: Updates
 
     var body: some View {
         TabView {
@@ -20,8 +21,41 @@ struct SettingsView: View {
                 .tabItem { Label("Avatar", systemImage: "cpu") }
             TwitchSettingsView(twitch: model.twitch)
                 .tabItem { Label("Twitch", systemImage: "dot.radiowaves.left.and.right") }
+            UpdatesSettingsView(updates: updates)
+                .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
         }
         .frame(width: 560, height: 460)
+    }
+}
+
+// MARK: - Updates
+struct UpdatesSettingsView: View {
+    let updates: Updates
+    @State private var automatic = false
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent(AppFlavour.isDev ? "NeonDeck Dev" : "NeonDeck", value: Updates.versionText)
+                if updates.isAvailable {
+                    Toggle("Install updates automatically", isOn: $automatic)
+                        .onChange(of: automatic) { _, on in updates.automaticallyUpdates = on }
+                    Text("NeonDeck checks GitHub for a new release every few hours. Updates install when you quit, never mid-stream.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button("Check for Updates…") { updates.checkForUpdates() }
+                        .disabled(!updates.canCheck)
+                } else {
+                    Text("Local builds don't update themselves. Install NeonDeck from the latest GitHub release to get updates.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Updates")
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { automatic = updates.automaticallyUpdates }
     }
 }
 

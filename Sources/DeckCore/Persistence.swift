@@ -6,8 +6,16 @@ import Security
 public final class DeckPersistence {
     private let defaults: UserDefaults
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = DeckPersistence.sharedDefaults) {
         self.defaults = defaults
+    }
+
+    /// The stable app's defaults. Dev builds ("NeonDeck Dev", a different
+    /// bundle ID) read and write the same settings through this suite.
+    public static var sharedDefaults: UserDefaults {
+        let stableID = "app.neondeck.mac"
+        guard let id = Bundle.main.bundleIdentifier, id != stableID, id.hasPrefix(stableID) else { return .standard }
+        return UserDefaults(suiteName: stableID) ?? .standard
     }
 
     public func load<T: Decodable>(_ type: T.Type, key: String) -> T? {

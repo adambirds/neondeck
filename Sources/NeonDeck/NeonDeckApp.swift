@@ -7,16 +7,25 @@ import SwiftUI
 @main
 struct NeonDeckApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var model = AppModel()
+    @State private var model: AppModel
+    @State private var updates: Updates
+
+    init() {
+        // Before AppModel starts the overlay server and hotkeys.
+        AppFlavour.takeOver()
+        _model = State(initialValue: AppModel())
+        _updates = State(initialValue: Updates())
+    }
 
     var body: some Scene {
-        Window("NeonDeck", id: "deck") {
+        Window(AppFlavour.isDev ? "NeonDeck Dev" : "NeonDeck", id: "deck") {
             DeckView(store: model.store, twitch: model.twitch, appIcon: { AppCatalog.icon(bundleID: $0).map(Image.init(nsImage:)) })
                 .frame(minWidth: 760, minHeight: 600)
                 .background(WindowLevelSetter(floating: model.store.settings.floatOnTop))
         }
         .defaultSize(width: 980, height: 760)
         .commands {
+            UpdateCommands(updates: updates)
             CommandMenu("Deck") {
                 Toggle(
                     "Float on Top",
@@ -39,7 +48,7 @@ struct NeonDeckApp: App {
         }
 
         Settings {
-            SettingsView(model: model)
+            SettingsView(model: model, updates: updates)
         }
     }
 }

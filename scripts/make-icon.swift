@@ -1,9 +1,11 @@
 // Draws the NeonDeck app icon (a neon 2x2 deck grid) and writes a 1024px PNG.
-// Usage: swift scripts/make-icon.swift <output.png>
+// Usage: swift scripts/make-icon.swift <output.png> [dev]
+// "dev" adds a yellow DEV band, for local builds ("NeonDeck Dev").
 import AppKit
 
 let size: CGFloat = 1024
 let out = CommandLine.arguments.dropFirst().first ?? "icon.png"
+let dev = CommandLine.arguments.dropFirst(2).first == "dev"
 
 let image = NSImage(size: NSSize(width: size, height: size))
 image.lockFocus()
@@ -54,6 +56,19 @@ for (i, colour) in accents.enumerated() {
     ctx.strokePath()
     ctx.restoreGState()
 }
+if dev {
+    let band = CGRect(x: 100, y: 140, width: size - 200, height: 170)
+    NSColor(red: 0.97, green: 1, blue: 0.23, alpha: 1).setFill()
+    NSBezierPath(rect: band).fill()
+    let text = NSAttributedString(string: "DEV", attributes: [
+        .font: NSFont.systemFont(ofSize: 130, weight: .black),
+        .foregroundColor: NSColor(red: 0.02, green: 0.02, blue: 0.06, alpha: 1),
+        .kern: 18,
+    ])
+    let t = text.size()
+    text.draw(at: CGPoint(x: (size - t.width) / 2, y: band.midY - t.height / 2))
+}
+
 image.unlockFocus()
 
 let rep = NSBitmapImageRep(data: image.tiffRepresentation!)!
