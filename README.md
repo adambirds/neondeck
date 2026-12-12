@@ -52,6 +52,12 @@ swift test                        # unit tests
 swift run NeonDeck                # quick dev run (no app icon or Orbitron font)
 ```
 
+`build-app.sh` signs with your Apple Development (or Developer ID)
+certificate when the Keychain has one, so macOS treats each rebuild as the
+same app and remembers Keychain "Always Allow" and Screen Recording access.
+Without one it signs ad-hoc, and macOS asks again after every rebuild. Set
+`CODESIGN_IDENTITY` to pick a certificate, or `-` for ad-hoc.
+
 On the Mac it reads OBS's own WebSocket settings
 (`~/Library/Application Support/obs-studio/plugin_config/obs-websocket/config.json`),
 so there's nothing to configure. Turn that off in Settings > Connection to
@@ -82,8 +88,7 @@ capture should point at, re-pointing it when that changes:
 
 Window IDs, positions and sizes need no permission. Window titles in the
 pin menu need Screen Recording permission (Settings → Apps → Allow…);
-without it the menu lists each window's size and screen. The build is
-ad-hoc signed, so macOS may ask again after each rebuild.
+without it the menu lists each window's size and screen.
 
 ## Live overlay text
 
