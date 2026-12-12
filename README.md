@@ -46,23 +46,55 @@ OBS over obs-websocket v5 and sits on a spare monitor.
 | ⌃⌥⌘H / O / A / S | Avatar mood: happy / shocked / angry / smug |
 | (unset) | Apply a Twitch preset (set one per preset in Settings) |
 
+## Install
+
+Download `NeonDeck-<version>.dmg` from the latest
+[release](https://github.com/adambirds/neondeck/releases/latest), open it
+and drag NeonDeck to Applications. Releases are signed and notarised by
+Apple. NeonDeck then updates itself from GitHub releases: it checks every
+few hours, and Settings → Updates has the controls and a **Check for
+Updates…** button (also in the NeonDeck menu).
+
 ## Build and run
 
 The app targets macOS 14 or later. To build from source, use Xcode 26 or
 later (Swift 6.2 or later).
 
 ```bash
-./scripts/build-app.sh            # builds dist/NeonDeck.app
-./scripts/build-app.sh --install  # and copies it to ~/Applications
+./scripts/build-app.sh            # builds dist/NeonDeck Dev.app
+./scripts/build-app.sh --install  # installs it in /Applications instead
+./scripts/build-app.sh --release  # builds dist/NeonDeck.app, as released
 swift test                        # unit tests
 swift run NeonDeck                # quick dev run (no app icon or Orbitron font)
 ```
 
-`build-app.sh` signs with your Apple Development (or Developer ID)
+Local builds are **NeonDeck Dev**: a separate app with a DEV icon, so it
+sits alongside the released NeonDeck in Applications. It uses the same
+settings, never updates itself, and opening either one quits the other, so
+they don't fight over OBS, hotkeys and the overlay link.
+
+`build-app.sh` signs with your Developer ID or Apple Development
 certificate when the Keychain has one, so macOS treats each rebuild as the
 same app and remembers Keychain "Always Allow" and Screen Recording access.
 Without one it signs ad-hoc, and macOS asks again after every rebuild. Set
 `CODESIGN_IDENTITY` to pick a certificate, or `-` for ad-hoc.
+
+## Releasing
+
+Push a version tag:
+
+```bash
+git tag v1.2.0 && git push origin v1.2.0
+```
+
+`.github/workflows/release.yml` hands the tag to the shared
+[macOS app release workflow](https://github.com/adb-software-solutions/github-actions-workflows).
+It builds with `build-app.sh --release`, signs with Developer ID,
+notarises, and publishes the release with a DMG (to install), a zip and
+`appcast.xml` (for updates). Installed copies pick it up from
+`releases/latest/download/appcast.xml`. The update-signing key's public
+half is in `build-app.sh`; the private half, the Developer ID certificate
+and the notary key stay in Infisical.
 
 On the Mac it reads OBS's own WebSocket settings
 (`~/Library/Application Support/obs-studio/plugin_config/obs-websocket/config.json`),
