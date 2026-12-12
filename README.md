@@ -9,7 +9,9 @@ OBS over obs-websocket v5 and sits on a spare monitor.
   any app you add) or the full desktop in the Coding scene. Only that window
   goes on stream, so notifications and other windows stay private.
   **Auto-follow** switches the capture to whichever deck app you bring to
-  the front.
+  the front. With several screens, apps' windows come from your **stream
+  screen**, so windows on other screens stay off stream; right-click an app
+  tile to **pin** any of its windows, on any screen.
 - **Audio + cam**: mute the mic and game audio (with live meters) and hide
   the webcam in every scene at once. Turn the webcam's background removal
   ([obs-backgroundremoval](https://github.com/royshil/obs-backgroundremoval)
@@ -57,10 +59,24 @@ the full-desktop capture so the webcam stays on top), and shows one capture
 at a time, showing the new one before hiding the old so the frame is never
 empty.
 
-macOS gives a window a new ID whenever its app restarts, so NeonDeck looks up
-the app's front window (via `CGWindowListCopyWindowInfo`, which needs no
-Screen Recording permission) on every switch and whenever the app comes to
-the front, and re-points the capture if it changed.
+Twice a second NeonDeck lists the deck apps' windows (via
+`CGWindowListCopyWindowInfo`) and works out which one the shown app's
+capture should point at, re-pointing it when that changes:
+
+1. A **pinned** window, wherever it is. Right-click an app tile to pin one
+   of its windows; the pin lasts until you unpin it or close the window.
+2. Otherwise the app's front window on the **stream screen** (Settings →
+   Apps). By default that is the screen OBS's full-desktop capture shows;
+   pick another screen or "Any screen" there. Clicking between windows of
+   the same app on that screen moves the stream with you.
+3. Pressing an app's tile or hotkey when it has no window on the stream
+   screen shows its front window elsewhere, with a notice. Auto-follow
+   ignores apps with no window on the stream screen.
+
+Window IDs, positions and sizes need no permission. Window titles in the
+pin menu need Screen Recording permission (Settings → Apps → Allow…);
+without it the menu lists each window's size and screen. The build is
+ad-hoc signed, so macOS may ask again after each rebuild.
 
 ## Live overlay text
 

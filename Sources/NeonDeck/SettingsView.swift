@@ -89,6 +89,8 @@ struct ConnectionSettingsView: View {
 
 struct AppsSettingsView: View {
     let store: DeckStore
+    @State private var screens: [ScreenInfo] = []
+    @State private var titlesAllowed = false
 
     var body: some View {
         Form {
@@ -138,8 +140,49 @@ struct AppsSettingsView: View {
                     "Auto-follow: show whichever deck app I switch to",
                     isOn: Binding(get: { store.settings.autoFollow }, set: { on in edit { $0.autoFollow = on } }))
             }
+            Section {
+                Picker(
+                    "Stream screen",
+                    selection: Binding(get: { store.settings.streamScreen }, set: { v in edit { $0.streamScreen = v } })
+                ) {
+                    Text("The screen \"\(store.settings.desktopSource)\" shows\(desktopScreenName.map { " (\($0))" } ?? "")")
+                        .tag(StreamScreen.desktopCapture)
+                    ForEach(screens) { screen in
+                        Text(screen.name).tag(StreamScreen.display(uuid: screen.uuid))
+                    }
+                    Text("Any screen").tag(StreamScreen.any)
+                }
+                HStack {
+                    Text("Window titles in the pin menu")
+                    Spacer()
+                    if titlesAllowed {
+                        Text("On").foregroundStyle(.secondary)
+                    } else {
+                        Button("Allow…") {
+                            WindowFinder.requestTitleAccess()
+                            titlesAllowed = WindowFinder.canReadTitles
+                        }
+                    }
+                }
+            } header: {
+                Text("Screens and windows")
+            } footer: {
+                Text(
+                    "App buttons and auto-follow show the app's front window on the stream screen, so windows on your other screens stay off stream. Right-click an app on the deck to pin any of its windows, on any screen, until you unpin it. Window titles need Screen Recording permission; without it the menu shows each window's size."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
+        .onAppear {
+            screens = WindowFinder.screens()
+            titlesAllowed = WindowFinder.canReadTitles
+        }
+    }
+
+    private var desktopScreenName: String? {
+        screens.first { $0.uuid == store.desktopDisplayUUID }?.name
     }
 
     private func edit(_ change: (inout DeckSettings) -> Void) {

@@ -62,6 +62,8 @@ public struct DeckSettings: Codable, Sendable, Equatable {
     /// Picking an app on the deck also switches to the Coding scene.
     public var appButtonsSwitchScene = true
     public var floatOnTop = false
+    /// Where app windows are taken from unless one is pinned.
+    public var streamScreen = StreamScreen.desktopCapture
 
     public init() {}
 
@@ -102,6 +104,7 @@ public struct DeckSettings: Codable, Sendable, Equatable {
         appButtonsSwitchScene =
             try c.decodeIfPresent(Bool.self, forKey: .appButtonsSwitchScene) ?? d.appButtonsSwitchScene
         floatOnTop = try c.decodeIfPresent(Bool.self, forKey: .floatOnTop) ?? d.floatOnTop
+        streamScreen = try c.decodeIfPresent(StreamScreen.self, forKey: .streamScreen) ?? d.streamScreen
     }
 }
 

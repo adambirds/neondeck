@@ -129,3 +129,65 @@ import Testing
         #expect(KeyCombo(keyCode: 0, modifiers: KeyCombo.option).isUsable)
     }
 }
+
+@Suite struct WindowChoiceTests {
+    // Front to back: a VS Code window on the side screen was used last.
+    let side = AppWindow(id: 1, displayUUID: "SIDE", screenName: "Side")
+    let main = AppWindow(id: 2, displayUUID: "MAIN", screenName: "Main")
+    let mainBack = AppWindow(id: 3, displayUUID: "MAIN", screenName: "Main")
+    let hidden = AppWindow(id: 4, displayUUID: "MAIN", onScreen: false)
+
+    @Test func prefersFrontWindowOnStreamScreen() {
+        let pick = WindowChoice.pick(from: [side, main, mainBack], pinned: nil, streamDisplay: "MAIN", explicit: false)
+        #expect(pick?.id == 2)
+    }
+
+    @Test func anyScreenTakesFrontWindow() {
+        let pick = WindowChoice.pick(from: [side, main], pinned: nil, streamDisplay: nil, explicit: false)
+        #expect(pick?.id == 1)
+    }
+
+    @Test func pinnedWindowWinsOnAnyScreen() {
+        let pick = WindowChoice.pick(from: [main, side], pinned: 1, streamDisplay: "MAIN", explicit: false)
+        #expect(pick?.id == 1)
+    }
+
+    @Test func closedPinFallsBackToStreamScreen() {
+        let pick = WindowChoice.pick(from: [side, main], pinned: 99, streamDisplay: "MAIN", explicit: false)
+        #expect(pick?.id == 2)
+    }
+
+    @Test func offStreamAppOnlyShownWhenAskedFor() {
+        #expect(WindowChoice.pick(from: [side], pinned: nil, streamDisplay: "MAIN", explicit: false) == nil)
+        #expect(WindowChoice.pick(from: [side], pinned: nil, streamDisplay: "MAIN", explicit: true)?.id == 1)
+    }
+
+    @Test func hiddenWindowsOnlyAsLastResort() {
+        #expect(WindowChoice.pick(from: [hidden], pinned: nil, streamDisplay: "MAIN", explicit: false) == nil)
+        #expect(WindowChoice.pick(from: [hidden], pinned: nil, streamDisplay: "MAIN", explicit: true)?.id == 4)
+        #expect(WindowChoice.pick(from: [hidden], pinned: 4, streamDisplay: "MAIN", explicit: false)?.id == 4)
+    }
+
+    @Test func windowBelongsToScreenWithMostOfIt() {
+        let displays = [
+            (uuid: "LEFT", bounds: CGRect(x: -1920, y: 0, width: 1920, height: 1080)),
+            (uuid: "MAIN", bounds: CGRect(x: 0, y: 0, width: 2560, height: 1440)),
+        ]
+        #expect(WindowChoice.display(for: CGRect(x: -300, y: 100, width: 1000, height: 800), in: displays) == "MAIN")
+        #expect(WindowChoice.display(for: CGRect(x: -1800, y: 100, width: 1000, height: 800), in: displays) == "LEFT")
+        #expect(WindowChoice.display(for: CGRect(x: 9000, y: 0, width: 400, height: 400), in: displays) == nil)
+    }
+
+    @Test func labelFallsBackToSize() {
+        #expect(AppWindow(id: 1, title: "main.swift — neondeck", screenName: "MAG").label == "main.swift — neondeck — MAG")
+        #expect(AppWindow(id: 1, title: "", width: 1200, height: 800).label == "Window 1200×800")
+    }
+
+    @Test func streamScreenSettingRoundTripsAndDefaults() throws {
+        var s = DeckSettings()
+        #expect(s.streamScreen == .desktopCapture)
+        s.streamScreen = .display(uuid: "ABC")
+        let back = try JSONDecoder().decode(DeckSettings.self, from: JSONEncoder().encode(s))
+        #expect(back.streamScreen == .display(uuid: "ABC"))
+    }
+}

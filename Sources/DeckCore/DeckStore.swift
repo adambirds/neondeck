@@ -6,8 +6,9 @@ import Observation
 /// switches to the Mac through OBS instead.
 @MainActor
 public protocol WindowProviding: AnyObject {
-    /// The window ID (CGWindowID) of the app's front-most normal window.
-    func frontWindowID(bundleID: String) -> Int?
+    /// Each app's normal windows: visible ones first, front to back, then
+    /// minimised ones and those on other Spaces.
+    func windows(bundleIDs: [String]) -> [String: [AppWindow]]
 }
 
 /// Pushes overlay text to the overlay pages (the Mac's local server).
@@ -18,12 +19,14 @@ public protocol OverlayPublishing: AnyObject {
 
 public enum DeckError: Error, LocalizedError, Equatable {
     case noWindow(app: String)
+    case noStreamWindow(app: String)
     case missingSource(String)
     case unknownApp
 
     public var errorDescription: String? {
         switch self {
         case .noWindow(let app): return "\(app) has no open window on screen"
+        case .noStreamWindow(let app): return "\(app) has no window on the stream screen"
         case .missingSource(let s): return "OBS has no \"\(s)\" in the Coding scene"
         case .unknownApp: return "That app isn't on the deck"
         }
@@ -62,6 +65,13 @@ public final class DeckStore {
     public private(set) var overlay: OverlayState
     public private(set) var hotkeys: [HotkeyBinding]
     public private(set) var connectionSettings: ConnectionSettings
+    /// Each deck app's open windows, kept current on the Mac.
+    public private(set) var appWindows: [String: [AppWindow]] = [:]
+    /// Windows the user pinned, by app bundle ID. Window IDs don't survive
+    /// an app restart, so pins aren't saved.
+    public private(set) var pinnedWindows: [String: Int] = [:]
+    /// The display OBS's full-desktop capture shows.
+    public private(set) var desktopDisplayUUID: String?
 
     /// Set on the Mac. Without it, window switches are relayed through OBS.
     @ObservationIgnored public weak var windows: WindowProviding?
@@ -80,6 +90,9 @@ public final class DeckStore {
     @ObservationIgnored private let senderID = UUID().uuidString
     @ObservationIgnored private var items: [String: [SceneItem]] = [:]
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var trackTask: Task<Void, Never>?
+    /// The window each app's capture input points at, as far as we know.
+    @ObservationIgnored private var captureWindows: [String: Int] = [:]
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var wantsConnection = false
@@ -106,6 +119,7 @@ public final class DeckStore {
     public func start() {
         wantsConnection = true
         connect()
+        startTracking()
     }
 
     public func reconnect() {
@@ -166,6 +180,7 @@ public final class DeckStore {
             programScene = list["currentProgramSceneName"]?.string
             await refreshMutes()
             await refreshBackgroundFilter()
+            await refreshDesktopDisplay()
             try await loadAllItems()
             mergeHotkeys()
             await pollOutputs()
@@ -189,6 +204,11 @@ public final class DeckStore {
             ["sourceName": .string(settings.webcamSource), "filterName": .string(settings.backgroundFilter)])
         backgroundRemovalAvailable = r != nil
         backgroundRemovalOn = r?["filterEnabled"]?.bool ?? false
+    }
+
+    private func refreshDesktopDisplay() async {
+        let r = try? await obs.request("GetInputSettings", ["inputName": .string(settings.desktopSource)])
+        desktopDisplayUUID = r?["inputSettings"]?["display_uuid"]?.string
     }
 
     private func applySceneList(_ list: JSON) {
@@ -254,6 +274,15 @@ public final class DeckStore {
             Task { try? await loadAllItems(); mergeHotkeys() }
         case "SceneNameChanged", "InputNameChanged":
             Task { await refreshAll() }
+        case "InputSettingsChanged":
+            if d["inputName"]?.string == settings.desktopSource {
+                Task { await refreshDesktopDisplay() }
+            } else if let name = d["inputName"]?.string,
+                let app = settings.apps.first(where: { $0.inputName == name })
+            {
+                // Someone changed the capture in OBS: check it on the next tick.
+                captureWindows[app.bundleID] = nil
+            }
         case "InputMuteStateChanged":
             let muted = d["inputMuted"]?.bool ?? false
             if d["inputName"]?.string == settings.micInput { micMuted = muted }
@@ -302,7 +331,7 @@ public final class DeckStore {
         switch envelope.command {
         case .switchView(let target, let switchScene):
             guard windows != nil else { return }
-            Task { await performSwitch(target, switchScene: switchScene) }
+            Task { await performSwitch(target, switchScene: switchScene, explicit: true) }
         case .setOverlay(let state):
             guard overlayPublisher != nil else { return }
             applyOverlay(state, relay: false)
@@ -393,7 +422,7 @@ public final class DeckStore {
         if windows == nil {
             Task { await relay(.switchView(target, switchScene: switchScene)) }
         } else {
-            Task { await performSwitch(target, switchScene: switchScene) }
+            Task { await performSwitch(target, switchScene: switchScene, explicit: true) }
         }
     }
 
@@ -402,13 +431,77 @@ public final class DeckStore {
         guard connection == .connected, let app = settings.apps.first(where: { $0.bundleID == bundleID }) else {
             return
         }
-        if settings.autoFollow {
-            Task { await performSwitch(.app(bundleID: bundleID), switchScene: false) }
-        } else if items[settings.codingScene]?.contains(where: { $0.source == app.inputName }) == true,
-            let windowID = windows?.frontWindowID(bundleID: bundleID)
-        {
-            // Keep the capture pointed at the app's current front window.
-            Task { try? await ensureCapture(app, windowID: windowID) }
+        refreshWindows()
+        // Auto-follow only takes apps with a window that may go on stream.
+        if settings.autoFollow, currentView != .app(bundleID: app.bundleID), chooseWindow(app, explicit: false) != nil {
+            Task { await performSwitch(.app(bundleID: bundleID), switchScene: false, explicit: false) }
+        } else {
+            Task { await trackCurrentApp() }
+        }
+    }
+
+    // MARK: - Windows
+
+    /// The stream screen's UUID; nil means any screen.
+    public var streamDisplayUUID: String? {
+        switch settings.streamScreen {
+        case .desktopCapture: return desktopDisplayUUID
+        case .display(let uuid): return uuid
+        case .any: return nil
+        }
+    }
+
+    /// Shows this window for its app until unpinned, whichever screen it's on.
+    public func pin(_ window: AppWindow, bundleID: String) {
+        pinnedWindows[bundleID] = window.id
+        selectView(.app(bundleID: bundleID))
+    }
+
+    /// Goes back to picking the app's window automatically.
+    public func unpin(bundleID: String) {
+        pinnedWindows[bundleID] = nil
+        Task { await trackCurrentApp() }
+    }
+
+    private func chooseWindow(_ app: CaptureApp, explicit: Bool) -> AppWindow? {
+        WindowChoice.pick(
+            from: appWindows[app.bundleID] ?? [], pinned: pinnedWindows[app.bundleID],
+            streamDisplay: streamDisplayUUID, explicit: explicit)
+    }
+
+    private func refreshWindows() {
+        guard let windows else { return }
+        let latest = windows.windows(bundleIDs: settings.apps.map(\.bundleID))
+        if latest != appWindows { appWindows = latest }
+        for (bundleID, id) in pinnedWindows where latest[bundleID]?.contains(where: { $0.id == id }) != true {
+            pinnedWindows[bundleID] = nil
+            let name = settings.apps.first { $0.bundleID == bundleID }?.name ?? "App"
+            show("Pinned \(name) window closed. Back to automatic.")
+        }
+    }
+
+    /// Checks the deck apps' windows twice a second and keeps the shown
+    /// app's capture on the window it should show.
+    private func startTracking() {
+        guard windows != nil, trackTask == nil else { return }
+        trackTask = Task {
+            while !Task.isCancelled {
+                refreshWindows()
+                await trackCurrentApp()
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    private func trackCurrentApp() async {
+        guard connection == .connected, busyView == nil, case .app(let bundleID)? = currentView,
+            let app = settings.apps.first(where: { $0.bundleID == bundleID }),
+            let window = chooseWindow(app, explicit: false), window.id != captureWindows[bundleID]
+        else { return }
+        do {
+            try await ensureCapture(app, windowID: window.id)
+        } catch {
+            captureWindows[bundleID] = nil
         }
     }
 
@@ -433,7 +526,7 @@ public final class DeckStore {
 
     // MARK: - Window switching
 
-    private func performSwitch(_ target: ViewTarget, switchScene: Bool) async {
+    private func performSwitch(_ target: ViewTarget, switchScene: Bool, explicit: Bool) async {
         busyView = target
         defer { busyView = nil }
         do {
@@ -441,10 +534,15 @@ public final class DeckStore {
             if items[scene] == nil { try await loadItems(scene) }
             guard let source = settings.source(for: target) else { throw DeckError.unknownApp }
             if case .app(let bundleID) = target, let app = settings.apps.first(where: { $0.bundleID == bundleID }) {
-                guard let windowID = windows?.frontWindowID(bundleID: bundleID) else {
-                    throw DeckError.noWindow(app: app.name)
+                refreshWindows()
+                guard let window = chooseWindow(app, explicit: explicit) else {
+                    throw (appWindows[bundleID] ?? []).isEmpty
+                        ? DeckError.noWindow(app: app.name) : DeckError.noStreamWindow(app: app.name)
                 }
-                try await ensureCapture(app, windowID: windowID)
+                try await ensureCapture(app, windowID: window.id)
+                if pinnedWindows[bundleID] == nil, let stream = streamDisplayUUID, window.displayUUID != stream {
+                    show("\(app.name) has no window on the stream screen. Showing \(window.label).")
+                }
             }
             let list = items[scene] ?? []
             guard let item = list.first(where: { $0.source == source }) else { throw DeckError.missingSource(source) }
@@ -475,6 +573,7 @@ public final class DeckStore {
                     "SetInputSettings",
                     ["inputName": .string(app.inputName), "inputSettings": captureSettings, "overlay": true])
             }
+            captureWindows[app.bundleID] = windowID
             return
         }
 
@@ -515,6 +614,7 @@ public final class DeckStore {
                 "SetSceneItemIndex",
                 ["sceneName": .string(scene), "sceneItemId": .int(itemID), "sceneItemIndex": .int(desktop.index + 1)])
         }
+        captureWindows[app.bundleID] = windowID
         try await loadItems(scene)
         recomputeDerived()
     }
@@ -559,6 +659,8 @@ public final class DeckStore {
             if old.webcamSource != new.webcamSource || old.backgroundFilter != new.backgroundFilter {
                 Task { await refreshBackgroundFilter() }
             }
+            if old.desktopSource != new.desktopSource { Task { await refreshDesktopDisplay() } }
+            if old.apps != new.apps { refreshWindows() }
         }
     }
 

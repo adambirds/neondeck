@@ -3,8 +3,8 @@ import AppKit
 import CoreGraphics
 import DeckCore
 
-/// Finds an app's front window using the window server list. Window IDs and
-/// owner PIDs need no Screen Recording permission (only titles would).
+/// Lists apps' windows using the window server list. Window IDs, owner PIDs
+/// and bounds need no permission; titles need Screen Recording.
 @MainActor
 public final class WindowFinder: WindowProviding {
     /// Skips toolbars, tab strips and popovers.
@@ -12,28 +12,82 @@ public final class WindowFinder: WindowProviding {
 
     public init() {}
 
-    public func frontWindowID(bundleID: String) -> Int? {
-        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier))
-        guard !pids.isEmpty else { return nil }
-        // Windows come front to back, so the first match is the app's front window.
-        return firstWindow(pids: pids, options: [.optionOnScreenOnly, .excludeDesktopElements])
-            ?? firstWindow(pids: pids, options: [.optionAll, .excludeDesktopElements])
+    public func windows(bundleIDs: [String]) -> [String: [AppWindow]] {
+        var owners: [pid_t: String] = [:]
+        for bundleID in bundleIDs {
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
+                owners[app.processIdentifier] = bundleID
+            }
+        }
+        var result = Dictionary(uniqueKeysWithValues: bundleIDs.map { ($0, [AppWindow]()) })
+        guard !owners.isEmpty else { return result }
+
+        let displays = Self.displays()
+        let geometry = displays.map { (uuid: $0.uuid, bounds: $0.bounds) }
+        let names = Dictionary(displays.map { ($0.uuid, $0.name) }, uniquingKeysWith: { a, _ in a })
+        var seen = Set<Int>()
+        // On-screen windows come front to back; the full list adds the rest.
+        for (options, onScreen) in [
+            (CGWindowListOption([.optionOnScreenOnly, .excludeDesktopElements]), true),
+            (CGWindowListOption([.optionAll, .excludeDesktopElements]), false),
+        ] {
+            guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { continue }
+            for w in list {
+                guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, let bundleID = owners[pid],
+                    (w[kCGWindowLayer as String] as? Int) == 0,
+                    let number = w[kCGWindowNumber as String] as? Int, !seen.contains(number),
+                    let boundsDict = w[kCGWindowBounds as String] as? NSDictionary,
+                    let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                    bounds.width >= minimumSize.width, bounds.height >= minimumSize.height
+                else { continue }
+                if let alpha = w[kCGWindowAlpha as String] as? Double, alpha <= 0 { continue }
+                seen.insert(number)
+                let display = WindowChoice.display(for: bounds, in: geometry)
+                result[bundleID, default: []].append(
+                    AppWindow(
+                        id: number, title: w[kCGWindowName as String] as? String, displayUUID: display,
+                        screenName: display.flatMap { names[$0] }, width: Int(bounds.width),
+                        height: Int(bounds.height), onScreen: onScreen))
+            }
+        }
+        return result
     }
 
-    private func firstWindow(pids: Set<pid_t>, options: CGWindowListOption) -> Int? {
-        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
-        for w in list {
-            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
-                (w[kCGWindowLayer as String] as? Int) == 0,
-                let number = w[kCGWindowNumber as String] as? Int,
-                let boundsDict = w[kCGWindowBounds as String] as? NSDictionary,
-                let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
-                bounds.width >= minimumSize.width, bounds.height >= minimumSize.height
-            else { continue }
-            if let alpha = w[kCGWindowAlpha as String] as? Double, alpha <= 0 { continue }
-            return number
+    /// The connected screens, the main one first.
+    public static func screens() -> [ScreenInfo] {
+        displays().map { ScreenInfo(uuid: $0.uuid, name: $0.name) }
+    }
+
+    /// Whether window titles can be read (Screen Recording permission).
+    public static var canReadTitles: Bool { CGPreflightScreenCaptureAccess() }
+
+    /// Asks for Screen Recording permission. macOS shows its prompt once;
+    /// after that the user turns it on in System Settings.
+    public static func requestTitleAccess() {
+        if !CGRequestScreenCaptureAccess(),
+            let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        {
+            NSWorkspace.shared.open(url)
         }
-        return nil
+    }
+
+    private static func displays() -> [(uuid: String, bounds: CGRect, name: String)] {
+        var screenNames: [CGDirectDisplayID: String] = [:]
+        for screen in NSScreen.screens {
+            if let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID {
+                screenNames[id] = screen.localizedName
+            }
+        }
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).compactMap { id in
+            guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue(),
+                let string = CFUUIDCreateString(nil, uuid) as String?
+            else { return nil }
+            return (string, CGDisplayBounds(id), screenNames[id] ?? "Display \(id)")
+        }
     }
 }
 
