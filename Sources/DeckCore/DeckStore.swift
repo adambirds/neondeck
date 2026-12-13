@@ -90,6 +90,11 @@ public final class DeckStore {
     /// A replay is on screen.
     public private(set) var replayPlaying = false
     @ObservationIgnored private var sceneBeforeReplay: String?
+    /// When NeonDeck asked OBS to save a replay. Only a save it asked for
+    /// (not OBS's own Save Replay hotkey) plays, and only soon after.
+    @ObservationIgnored private var replayRequestedAt: Date?
+    /// The stream state last passed to `onStreamStateChanged`.
+    @ObservationIgnored private var reportedStreamActive: Bool?
     @ObservationIgnored private var lastBytes: (bytes: Int, at: Date)?
     @ObservationIgnored private var lastFrames: (render: Int, renderSkipped: Int, output: Int, outputSkipped: Int)?
     @ObservationIgnored private var statsTick = 0
@@ -325,6 +330,9 @@ public final class DeckStore {
                 replayBufferActive = false
             }
         }
+        // Catches a start or stop whose event arrived late, was missed while
+        // disconnected, or happened before NeonDeck opened.
+        streamStateChanged(stream.active)
         if let r = try? await obs.request("GetRecordStatus") {
             record = OutputStatus(
                 active: r["outputActive"]?.bool ?? false,
@@ -365,6 +373,25 @@ public final class DeckStore {
         lastFrames = now
     }
 
+    /// OBS's stream started or stopped (from its event, or noticed by a poll).
+    private func streamStateChanged(_ active: Bool) {
+        if reportedStreamActive == nil, !active {
+            reportedStreamActive = false  // just connected, not streaming
+            return
+        }
+        guard active != reportedStreamActive else { return }
+        reportedStreamActive = active
+        onStreamStateChanged?(active)
+        guard settings.replayWithStream, replayAvailable else { return }
+        if active, !replayBufferActive {
+            replayBufferActive = true
+            run { try await self.obs.request("StartReplayBuffer") }
+        } else if !active, replayBufferActive {
+            replayBufferActive = false
+            run { try await self.obs.request("StopReplayBuffer") }
+        }
+    }
+
     // MARK: - Instant replay
 
     /// Saves the replay buffer; OBS then reports the file and the replay plays.
@@ -384,7 +411,13 @@ public final class DeckStore {
                 self.show("Replay buffer started. Replays work in a few seconds.")
                 return
             }
-            try await self.obs.request("SaveReplayBuffer")
+            self.replayRequestedAt = Date()
+            do {
+                try await self.obs.request("SaveReplayBuffer")
+            } catch {
+                self.replayRequestedAt = nil
+                throw error
+            }
             self.show("Saving replay…")
         }
     }
@@ -428,6 +461,7 @@ public final class DeckStore {
         switch event.type {
         case "CurrentProgramSceneChanged":
             programScene = d["sceneName"]?.string
+            if programScene != settings.replayScene { replayRequestedAt = nil }
             // Switched away from the replay by hand: it's over.
             if replayPlaying, programScene != settings.replayScene {
                 replayPlaying = false
@@ -465,22 +499,23 @@ public final class DeckStore {
             rawMicLevel = DeckFormat.meterMagnitudes(d["inputs"] ?? [])[settings.micInput] ?? 0
             updateAvatar()
         case "StreamStateChanged":
-            let active = d["outputActive"]?.bool ?? false
-            let state = d["outputState"]?.string ?? ""
-            if active != stream.active { onStreamStateChanged?(active) }
-            stream.active = active
-            if settings.replayWithStream, replayAvailable {
-                if state == "OBS_WEBSOCKET_OUTPUT_STARTED", !replayBufferActive {
-                    run { try await self.obs.request("StartReplayBuffer") }
-                } else if state == "OBS_WEBSOCKET_OUTPUT_STOPPED", replayBufferActive {
-                    run { try await self.obs.request("StopReplayBuffer") }
-                }
+            stream.active = d["outputActive"]?.bool ?? false
+            switch d["outputState"]?.string {
+            case "OBS_WEBSOCKET_OUTPUT_STARTED": streamStateChanged(true)
+            case "OBS_WEBSOCKET_OUTPUT_STOPPED": streamStateChanged(false)
+            default: break
             }
         case "ReplayBufferStateChanged":
             replayAvailable = true
             replayBufferActive = d["outputActive"]?.bool ?? false
         case "ReplayBufferSaved":
-            if let path = d["savedReplayPath"]?.string { playReplay(path) }
+            // Play only the save NeonDeck asked for, and only if nothing
+            // (Panic, a scene switch) has happened since.
+            guard let asked = replayRequestedAt, Date().timeIntervalSince(asked) < 15,
+                let path = d["savedReplayPath"]?.string
+            else { return }
+            replayRequestedAt = nil
+            playReplay(path)
         case "MediaInputPlaybackEnded":
             if d["inputName"]?.string == settings.replaySource, replayPlaying { endReplay() }
         case "RecordStateChanged":
@@ -538,6 +573,7 @@ public final class DeckStore {
     // MARK: - Actions
 
     public func selectScene(_ scene: String) {
+        replayRequestedAt = nil
         run { try await self.obs.request("SetCurrentProgramScene", ["sceneName": .string(scene)]) }
     }
 
@@ -659,6 +695,7 @@ public final class DeckStore {
 
     /// Mutes the mic and cuts to the BRB scene.
     public func panic() {
+        replayRequestedAt = nil
         run {
             try await self.obs.request(
                 "SetInputMute", ["inputName": .string(self.settings.micInput), "inputMuted": true])

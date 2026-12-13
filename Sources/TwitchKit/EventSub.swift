@@ -21,29 +21,40 @@ public enum EventSubMessage: Sendable, Equatable {
     case unknown
 }
 
-/// The EventSub subscriptions NeonDeck makes: type, version and the
-/// condition, given the broadcaster's user ID.
+/// The EventSub subscriptions NeonDeck makes: type, version, the condition
+/// for the broadcaster's user ID, and the scope each needs (nil: none).
 public enum EventSubSubscriptions {
-    public static func all(for userID: String) -> [(type: String, version: String, condition: [String: String])] {
+    public typealias Subscription = (type: String, version: String, condition: [String: String], scope: String?)
+
+    public static func all(for userID: String) -> [Subscription] {
         let chat = ["broadcaster_user_id": userID, "user_id": userID]
         let channel = ["broadcaster_user_id": userID]
+        let subs = "channel:read:subscriptions"
         return [
-            ("channel.chat.message", "1", chat),
-            ("channel.chat.message_delete", "1", chat),
-            ("channel.chat.clear", "1", chat),
-            ("channel.follow", "2", ["broadcaster_user_id": userID, "moderator_user_id": userID]),
-            ("channel.subscribe", "1", channel),
-            ("channel.subscription.message", "1", channel),
-            ("channel.subscription.gift", "1", channel),
-            ("channel.cheer", "1", channel),
-            ("channel.raid", "1", ["to_broadcaster_user_id": userID]),
-            ("channel.hype_train.begin", "2", channel),
-            ("channel.hype_train.progress", "2", channel),
-            ("channel.hype_train.end", "2", channel),
-            ("channel.goal.begin", "1", channel),
-            ("channel.goal.progress", "1", channel),
-            ("channel.goal.end", "1", channel),
+            ("channel.chat.message", "1", chat, "user:read:chat"),
+            ("channel.chat.message_delete", "1", chat, "user:read:chat"),
+            ("channel.chat.clear", "1", chat, "user:read:chat"),
+            (
+                "channel.follow", "2", ["broadcaster_user_id": userID, "moderator_user_id": userID],
+                "moderator:read:followers"
+            ),
+            ("channel.subscribe", "1", channel, subs),
+            ("channel.subscription.message", "1", channel, subs),
+            ("channel.subscription.gift", "1", channel, subs),
+            ("channel.cheer", "1", channel, "bits:read"),
+            ("channel.raid", "1", ["to_broadcaster_user_id": userID], nil),
+            ("channel.hype_train.begin", "2", channel, "channel:read:hype_train"),
+            ("channel.hype_train.progress", "2", channel, "channel:read:hype_train"),
+            ("channel.hype_train.end", "2", channel, "channel:read:hype_train"),
+            ("channel.goal.begin", "1", channel, "channel:read:goals"),
+            ("channel.goal.progress", "1", channel, "channel:read:goals"),
+            ("channel.goal.end", "1", channel, "channel:read:goals"),
         ]
+    }
+
+    /// The ones a sign-in with these scopes may make.
+    public static func allowed(for userID: String, scopes: Set<String>) -> [Subscription] {
+        all(for: userID).filter { $0.scope.map(scopes.contains) ?? true }
     }
 }
 

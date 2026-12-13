@@ -86,8 +86,14 @@ public struct KeychainItem: Sendable {
     /// Replaces the stored value; nil deletes it.
     @discardableResult
     public func write(_ data: Data?) -> Bool {
-        SecItemDelete(base as CFDictionary)
-        guard let data else { return true }
+        guard let data else {
+            SecItemDelete(base as CFDictionary)
+            return true
+        }
+        // Update in place: deleting and re-adding gives the item a new
+        // access list, so macOS would ask other builds for access again.
+        let status = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return true }
         var add = base
         add[kSecValueData as String] = data
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess

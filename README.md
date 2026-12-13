@@ -76,7 +76,8 @@ swift run NeonDeck                # quick dev run (no app icon or Orbitron font)
 Local builds are **NeonDeck Dev**: a separate app with a DEV icon, so it
 sits alongside the released NeonDeck in Applications. It uses the same
 settings, never updates itself, and opening either one quits the other, so
-they don't fight over OBS, hotkeys and the overlay link.
+they don't fight over OBS, hotkeys and the overlay link. It keeps its own
+Twitch sign-in, so sign in to Twitch once in each.
 
 `build-app.sh` signs with your Developer ID or Apple Development
 certificate when the Keychain has one, so macOS treats each rebuild as the
@@ -229,7 +230,10 @@ looks wrong a **STREAM HEALTH** chip lights up in the header, yellow or red.
 **Instant replay** (⌃⌥⌘R) saves OBS's replay buffer, plays it in the
 `Instant Replay` scene (a `Replay` media source under `replay.html`'s
 frame), then switches back when it finishes. Press it again to end early.
-NeonDeck starts the replay buffer when the stream starts and stops it after.
+Only replays NeonDeck saved play: OBS's own Save Replay just saves the
+file, and Panic or a scene switch cancels a replay that's still saving.
+NeonDeck starts the replay buffer when the stream starts (or when it opens
+mid-stream) and stops it after.
 Turn the buffer on once in OBS: Settings → Output → Replay Buffer.
 
 ## Streams, credits and history
