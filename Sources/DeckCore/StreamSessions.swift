@@ -23,6 +23,9 @@ public struct StreamSession: Codable, Sendable, Equatable, Identifiable {
     public var followersAtEnd: Int?
     public var clips: [URL] = []
     public var markers = 0
+    /// When Twitch or OBS last said this stream was live: its end, if
+    /// NeonDeck wasn't running when it actually ended.
+    public var lastSeenLive: Date?
 
     public init(id: String = UUID().uuidString, startedAt: Date = Date(), title: String = "", category: String = "") {
         self.id = id
@@ -158,7 +161,7 @@ public final class StreamSessionStore {
         history = sessions.filter { !$0.isLive }.sorted { $0.startedAt > $1.startedAt }
         // Any other unfinished one was left by a crash: close it off.
         for var stale in sessions where stale.isLive && stale.id != current?.id {
-            stale.endedAt = stale.startedAt.addingTimeInterval(max(stale.duration, 0))
+            stale.endedAt = stale.lastSeenLive ?? stale.startedAt
             write(stale)
             history.append(stale)
         }
@@ -173,15 +176,16 @@ public final class StreamSessionStore {
         guard let live else {
             offlinePolls += 1
             // Two offline polls in a row (Twitch can blip) end the stream.
-            if offlinePolls >= 2, current != nil { end(now: now, followers: followers) }
+            if offlinePolls >= 2, current != nil { endAtLastSeen(now: now, followers: followers) }
             return
         }
         offlinePolls = 0
         // A different stream than the one saved: that one is over.
-        if let id = current?.twitchStreamID, id != live.id { end(now: now, followers: followers) }
+        if let id = current?.twitchStreamID, id != live.id { endAtLastSeen(now: now, followers: nil) }
         if current == nil { begin(at: live.startedAt, followers: followers) }
         update { s in
             s.twitchStreamID = live.id
+            s.lastSeenLive = now
             s.startedAt = min(s.startedAt, live.startedAt)
             s.peakViewers = max(s.peakViewers, live.viewers)
             s.viewerSamples.append(live.viewers)
@@ -198,6 +202,7 @@ public final class StreamSessionStore {
     public func obsStreamStarted(now: Date = Date()) {
         offlinePolls = 0
         if current == nil { begin(at: now, followers: nil) }
+        update { $0.lastSeenLive = now }
     }
 
     /// OBS stopped streaming. Without Twitch to confirm, that's the end.
@@ -214,12 +219,22 @@ public final class StreamSessionStore {
 
     public func end(now: Date = Date(), followers: Int? = nil) {
         guard var s = current else { return }
-        s.endedAt = now
+        s.endedAt = max(now, s.startedAt)
         if let followers { s.followersAtEnd = followers }
         write(s)
         current = nil
         history.insert(s, at: 0)
         justEnded = s
+    }
+
+    /// Twitch says the stream is over: it ended when last seen live (give or
+    /// take a poll), which may be long ago if NeonDeck was closed at the time.
+    private func endAtLastSeen(now: Date, followers: Int?) {
+        let seen = current?.lastSeenLive ?? now
+        end(now: min(now, seen.addingTimeInterval(30)), followers: followers)
+        // One that ended long before NeonDeck noticed (it wasn't running)
+        // goes to History without popping up its recap.
+        if now.timeIntervalSince(seen) >= 3600 { justEnded = nil }
     }
 
     // MARK: - Recording

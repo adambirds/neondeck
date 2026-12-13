@@ -200,7 +200,9 @@ public struct StreamHealth: Sendable, Equatable {
 
     /// Worst of the checks, for the header chip.
     public func level(stream: OutputStatus) -> Level {
-        if stream.active && (stream.droppedPercent >= 5 || stream.congestion >= 0.5 || bitrateKbps < 500) { return .bad }
+        // Bitrate counts once there are a few readings: it starts at 0.
+        let lowBitrate = bitrateHistory.count >= 5 && bitrateKbps < 500
+        if stream.active && (stream.droppedPercent >= 5 || stream.congestion >= 0.5 || lowBitrate) { return .bad }
         if stream.droppedPercent >= 1 || stream.congestion >= 0.2 || renderLagPercent >= 2 || encoderLagPercent >= 2
             || cpuPercent >= 85
         {

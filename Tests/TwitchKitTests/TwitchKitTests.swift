@@ -218,6 +218,11 @@ private func body(_ request: URLRequest) -> String {
         #expect(types.contains("channel.raid"))
         #expect(EventSubSubscriptions.all(for: "1").first { $0.type == "channel.raid" }?.condition
             == ["to_broadcaster_user_id": "1"])
+        // An older sign-in still gets chat, follows and raids.
+        let older = EventSubSubscriptions.allowed(for: "1", scopes: ["user:read:chat", "moderator:read:followers"])
+            .map(\.type)
+        #expect(older.contains("channel.chat.message") && older.contains("channel.follow") && older.contains("channel.raid"))
+        #expect(!older.contains("channel.cheer") && !older.contains("channel.hype_train.begin"))
     }
 }
 
@@ -256,5 +261,40 @@ private func body(_ request: URLRequest) -> String {
         let o = OverlayChat(m)
         #expect(o.parts.map(\.type) == ["text", "emote"])
         #expect(o.parts[1].emote == "25")
+    }
+}
+
+/// Answers by path: Helix calls fail with 401 until the token is refreshed.
+actor RefreshRouter: HTTPTransport {
+    private(set) var refreshes = 0
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let url = request.url!
+        func reply(_ status: Int, _ body: String) -> (Data, HTTPURLResponse) {
+            (Data(body.utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        if url.path.hasSuffix("/token") {
+            refreshes += 1
+            try await Task.sleep(for: .milliseconds(20))
+            return refreshes == 1
+                ? reply(200, #"{"access_token":"new","refresh_token":"r2"}"#)
+                : reply(400, #"{"message":"Invalid refresh token"}"#)
+        }
+        let auth = request.value(forHTTPHeaderField: "Authorization") ?? ""
+        return auth == "Bearer new" ? reply(200, #"{"data":[]}"#) : reply(401, #"{"message":"invalid token"}"#)
+    }
+}
+
+@MainActor
+@Suite struct RefreshTests {
+    @Test func concurrentCallsShareOneRefresh() async throws {
+        let router = RefreshRouter()
+        let client = TwitchClient(clientID: "cid", tokens: TwitchTokens(access: "old", refresh: "r1"), transport: router)
+        async let a = client.helix("GET", "/streams")
+        async let b = client.helix("GET", "/users")
+        async let c = client.helix("GET", "/goals")
+        _ = try await (a, b, c)
+        #expect(await router.refreshes == 1)
+        #expect(client.tokens == TwitchTokens(access: "new", refresh: "r2"))
     }
 }

@@ -347,6 +347,22 @@ import TwitchKit
         #expect(store.history.map(\.twitchStreamID) == ["a"])
     }
 
+    @Test func aStreamThatEndedWhileClosedEndsWhenLastSeen() {
+        let dir = folder()
+        let store = StreamSessionStore(folder: dir)
+        store.twitchPolled(
+            live: LiveStream(id: "s1", startedAt: start, viewers: 3), followers: nil, channel: nil, now: start + 3600)
+        store.flush()
+
+        // NeonDeck was quit and opened three days later.
+        let later = start + 3 * 86400
+        let again = StreamSessionStore(folder: dir)
+        again.twitchPolled(live: nil, followers: nil, channel: nil, now: later)
+        again.twitchPolled(live: nil, followers: nil, channel: nil, now: later + 30)
+        #expect(again.history.first?.endedAt == start + 3630)
+        #expect(again.justEnded == nil)  // no recap for an old stream
+    }
+
     @Test func creditsAndRecapListEveryone() {
         var s = StreamSession(startedAt: start, title: "Coding night")
         s.alerts = [
@@ -374,6 +390,9 @@ import TwitchKit
         live.skippedFrames = 80
         #expect(h.level(stream: live) == .bad)
         live.skippedFrames = 0
+        h.bitrateKbps = 0
+        #expect(h.level(stream: live) == .good)  // just started: no readings yet
+        h.bitrateHistory = [6000, 4000, 900, 300, 200]
         h.bitrateKbps = 200
         #expect(h.level(stream: live) == .bad)
         #expect(h.level(stream: OutputStatus()) == .good)  // offline: bitrate doesn't matter

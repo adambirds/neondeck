@@ -26,6 +26,8 @@ public final class TwitchClient {
     public var onTokensChanged: ((TwitchTokens?) -> Void)?
 
     private let transport: HTTPTransport
+    /// The refresh in flight, if any.
+    private var refreshing: Task<Void, Error>?
     private let now: @Sendable () -> Date
     private static let idBase = "https://id.twitch.tv/oauth2"
     private static let apiBase = "https://api.twitch.tv/helix"
@@ -75,14 +77,25 @@ public final class TwitchClient {
     }
 
     /// Swaps the refresh token for new tokens. Public clients' refresh
-    /// tokens work once and last 30 days.
+    /// tokens work once and last 30 days, so concurrent callers share one
+    /// refresh instead of each spending the same token.
     public func refresh() async throws {
+        if let refreshing { return try await refreshing.value }
+        let task = Task { try await self.refreshOnce() }
+        refreshing = task
+        defer { refreshing = nil }
+        try await task.value
+    }
+
+    private func refreshOnce() async throws {
         guard let tokens else { throw TwitchError.notSignedIn }
         do {
             let r = try await form(
                 "/token", ["client_id": clientID, "grant_type": "refresh_token", "refresh_token": tokens.refresh])
             try store(r)
         } catch TwitchError.http(let status, _) where status == 400 || status == 401 {
+            // Another refresh may have replaced the tokens while this one ran.
+            if self.tokens?.refresh != tokens.refresh { return }
             setTokens(nil)
             throw TwitchError.notSignedIn
         }
@@ -150,10 +163,12 @@ public final class TwitchClient {
     public func helix(
         _ method: String, _ path: String, query: [(String, String)] = [], body: JSON? = nil
     ) async throws -> JSON {
+        let used = tokens?.access
         do {
             return try await helixOnce(method, path, query: query, body: body)
         } catch TwitchError.http(let status, _) where status == 401 {
-            try await refresh()
+            // Another call may already have refreshed while this one ran.
+            if tokens?.access == used { try await refresh() }
             return try await helixOnce(method, path, query: query, body: body)
         }
     }

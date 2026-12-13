@@ -132,7 +132,17 @@ public final class TwitchStore {
     public let sessions: StreamSessionStore
     @ObservationIgnored private let client: TwitchClient
     @ObservationIgnored private let persistence: DeckPersistence
-    @ObservationIgnored private let tokenItem = KeychainItem(service: "NeonDeck.Twitch", account: "tokens")
+    /// NeonDeck and NeonDeck Dev each keep their own sign-in: they're signed
+    /// differently, so sharing one Keychain item makes macOS ask each time
+    /// the other app refreshed it, and a refresh by one would spend the
+    /// other's single-use refresh token.
+    @ObservationIgnored private let tokenItem = KeychainItem(
+        service: Bundle.main.bundleIdentifier == "app.neondeck.mac.dev" ? "NeonDeck.Twitch.Dev" : "NeonDeck.Twitch",
+        account: "tokens")
+    /// What the current sign-in may do.
+    @ObservationIgnored private var scopes: Set<String> = []
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var lastSubscribeFailure = ""
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var lastValidated = Date.distantPast
@@ -221,6 +231,7 @@ public final class TwitchStore {
     }
 
     public func signOut() {
+        retryTask?.cancel()
         pollTask?.cancel()
         pollTask = nil
         eventSub.disconnect()
@@ -236,18 +247,34 @@ public final class TwitchStore {
     }
 
     private func finishSignIn() async {
+        retryTask?.cancel()
         do {
             let me = try await client.me()
             auth = .signedIn(me)
             lastValidated = Date()
-            let scopes = Set(try await client.validate())
+            scopes = Set(try await client.validate())
             needsReauth = !Set(TwitchScopes.all).isSubset(of: scopes)
             await refreshChannel()
             startPolling()
             startEventSub(me)
-        } catch {
+        } catch TwitchError.notSignedIn {
             auth = .signedOut
-            report(error)
+            report(TwitchError.notSignedIn)
+        } catch {
+            // Twitch unreachable (no network yet, an outage): the saved
+            // sign-in is still good, so keep trying rather than sign out.
+            guard client.isSignedIn else {
+                auth = .signedOut
+                report(error)
+                return
+            }
+            auth = .connecting
+            report("Can't reach Twitch. Trying again…", isError: true)
+            retryTask = Task {
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled, case .connecting = auth else { return }
+                await finishSignIn()
+            }
         }
     }
 
@@ -286,7 +313,7 @@ public final class TwitchStore {
             }
             followers = count
             setGoals(try await client.goals(user.id))
-            if !needsReauth, let list = try? await client.chatters(user.id) {
+            if scopes.contains("moderator:read:chatters"), let list = try? await client.chatters(user.id) {
                 chatters = list.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
             }
         } catch {
@@ -458,8 +485,9 @@ public final class TwitchStore {
 
     // MARK: - Chat and alerts
 
+    /// Starts chat and alerts with whatever the sign-in allows, even when
+    /// it's missing newer scopes (the banner asks to sign in again).
     private func startEventSub(_ me: TwitchUser) {
-        guard !needsReauth else { return }
         eventSub.onStateChange = { [weak self] state in self?.chatState = state }
         eventSub.onEvent = { [weak self] event in self?.received(event) }
         eventSub.onSession = { [weak self] sessionID in await self?.subscribe(sessionID, userID: me.id) }
@@ -469,14 +497,17 @@ public final class TwitchStore {
 
     private func subscribe(_ sessionID: String, userID: String) async {
         var failed: [String] = []
-        for sub in EventSubSubscriptions.all(for: userID) {
+        for sub in EventSubSubscriptions.allowed(for: userID, scopes: scopes) {
             do {
                 try await client.subscribe(sub.type, version: sub.version, condition: sub.condition, sessionID: sessionID)
             } catch {
                 failed.append(sub.type)
             }
         }
-        if !failed.isEmpty { report("Twitch didn't allow: \(failed.joined(separator: ", "))", isError: true) }
+        // Say so once per set of failures, not on every reconnect.
+        let key = failed.joined(separator: ", ")
+        if !failed.isEmpty, key != lastSubscribeFailure { report("Twitch didn't allow: \(key)", isError: true) }
+        lastSubscribeFailure = key
     }
 
     func received(_ event: EventSubEvent) {
