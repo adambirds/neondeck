@@ -1,5 +1,6 @@
 import Foundation
 import OBSKit
+import TwitchKit
 import Observation
 
 /// Finds app windows. Only the Mac has one; an iPad deck relays window
@@ -16,6 +17,12 @@ public protocol WindowProviding: AnyObject {
 public protocol OverlayPublishing: AnyObject {
     func publish(_ state: OverlayState)
     func publishAvatar(_ state: AvatarState)
+    /// Shows a follow, sub, cheer or raid on the alerts overlay.
+    func publishAlert(_ alert: TwitchAlert)
+}
+
+extension OverlayPublishing {
+    public func publishAlert(_ alert: TwitchAlert) {}
 }
 
 public enum DeckError: Error, LocalizedError, Equatable {

@@ -137,3 +137,80 @@ private func body(_ request: URLRequest) -> String {
         #expect(TwitchGoal(id: "g", type: "subscription_count", description: "", current: 1, target: 0).typeName == "Subs")
     }
 }
+
+@Suite struct EventSubParserTests {
+    private func notification(_ type: String, _ event: String, id: String = "m1") -> String {
+        #"{"metadata":{"message_id":"\#(id)","message_type":"notification"},"payload":{"subscription":{"type":"\#(type)"},"event":\#(event)}}"#
+    }
+
+    @Test func welcomeKeepaliveAndReconnect() {
+        #expect(
+            EventSubParser.parse(
+                #"{"metadata":{"message_type":"session_welcome"},"payload":{"session":{"id":"s1","keepalive_timeout_seconds":10}}}"#)
+                == .welcome(sessionID: "s1", keepalive: 10))
+        #expect(EventSubParser.parse(#"{"metadata":{"message_type":"session_keepalive"},"payload":{}}"#) == .keepalive)
+        #expect(
+            EventSubParser.parse(
+                #"{"metadata":{"message_type":"session_reconnect"},"payload":{"session":{"reconnect_url":"wss://x.example/ws"}}}"#)
+                == .reconnect(URL(string: "wss://x.example/ws")!))
+        #expect(EventSubParser.parse("not json") == .unknown)
+    }
+
+    @Test func chatMessageKeepsEmotesMentionsAndBadges() {
+        let date = Date(timeIntervalSince1970: 0)
+        let text = notification(
+            "channel.chat.message",
+            ##"{"message_id":"abc","chatter_user_id":"9","chatter_user_login":"viewer","chatter_user_name":"Viewer","color":"#1E90FF","badges":[{"set_id":"moderator","id":"1"}],"message":{"text":"hi @adam Kappa","fragments":[{"type":"text","text":"hi "},{"type":"mention","text":"@adam"},{"type":"text","text":" "},{"type":"emote","text":"Kappa","emote":{"id":"25"}}]}}"##
+        )
+        guard case .notification("m1", .chat(let m)) = EventSubParser.parse(text, now: date) else {
+            Issue.record("not a chat message")
+            return
+        }
+        #expect(m.id == "abc")
+        #expect(m.displayName == "Viewer")
+        #expect(m.color == "#1E90FF")
+        #expect(m.badges == ["moderator"])
+        #expect(m.parts == [.text("hi "), .mention("@adam"), .text(" "), .emote(name: "Kappa", id: "25")])
+        #expect(m.text == "hi @adam Kappa")
+    }
+
+    private func alert(_ type: String, _ event: String) -> TwitchAlert? {
+        if case .notification(_, .alert(let a)) = EventSubParser.parse(notification(type, event)) { return a }
+        return nil
+    }
+
+    @Test func alertsFromEachEventType() {
+        #expect(alert("channel.follow", #"{"user_name":"Fan"}"#)?.summary == "Fan followed")
+        #expect(alert("channel.subscribe", #"{"user_name":"Sub","tier":"2000","is_gift":false}"#)?.summary
+            == "Sub subscribed (tier 2)")
+        #expect(alert("channel.subscribe", #"{"user_name":"Giftee","tier":"1000","is_gift":true}"#) == nil)
+        let resub = alert(
+            "channel.subscription.message",
+            #"{"user_name":"Old","tier":"1000","cumulative_months":7,"message":{"text":"still here"}}"#)
+        #expect(resub?.summary == "Old resubscribed for 7 months")
+        #expect(resub?.message == "still here")
+        #expect(alert("channel.subscription.gift", #"{"user_name":null,"total":5,"tier":"1000","is_anonymous":true}"#)?
+            .summary == "Anonymous gifted 5 subs")
+        #expect(alert("channel.cheer", #"{"user_name":"Rich","bits":100,"message":"cheer100 gg","is_anonymous":false}"#)?
+            .summary == "Rich cheered 100 bits")
+        #expect(alert("channel.raid", #"{"from_broadcaster_user_name":"Friend","viewers":12}"#)?.summary
+            == "Friend is raiding with 12 viewers")
+    }
+
+    @Test func deletesAndClears() {
+        #expect(
+            EventSubParser.parse(notification("channel.chat.message_delete", #"{"message_id":"abc"}"#))
+                == .notification(messageID: "m1", event: .messageDeleted(id: "abc")))
+        #expect(
+            EventSubParser.parse(notification("channel.chat.clear", "{}"))
+                == .notification(messageID: "m1", event: .chatCleared))
+    }
+
+    @Test func subscriptionsCoverChatAndAlerts() {
+        let types = EventSubSubscriptions.all(for: "1").map(\.type)
+        #expect(types.contains("channel.chat.message"))
+        #expect(types.contains("channel.raid"))
+        #expect(EventSubSubscriptions.all(for: "1").first { $0.type == "channel.raid" }?.condition
+            == ["to_broadcaster_user_id": "1"])
+    }
+}

@@ -88,13 +88,19 @@ public final class TwitchClient {
         }
     }
 
-    /// Checks the access token is still good (Twitch asks apps to do this hourly).
-    public func validate() async throws {
+    /// Checks the access token is still good (Twitch asks apps to do this
+    /// hourly). Returns the scopes the sign-in has.
+    @discardableResult
+    public func validate() async throws -> [String] {
         guard let tokens else { throw TwitchError.notSignedIn }
         var request = URLRequest(url: URL(string: Self.idBase + "/validate")!)
         request.setValue("OAuth \(tokens.access)", forHTTPHeaderField: "Authorization")
-        let (_, response) = try await transport.send(request)
-        if response.statusCode == 401 { try await refresh() }
+        let (data, response) = try await transport.send(request)
+        if response.statusCode == 401 {
+            try await refresh()
+            return try await validate()
+        }
+        return ((try? JSON.parse(data))?["scopes"]?.array ?? []).compactMap(\.string)
     }
 
     public func signOut() async {
@@ -298,5 +304,49 @@ public final class TwitchClient {
         _ = try await helix(
             "POST", "/chat/announcements", query: [("broadcaster_id", broadcasterID), ("moderator_id", broadcasterID)],
             body: ["message": .string(String(message.prefix(500))), "color": .string(color)])
+    }
+
+    // MARK: - Chat and EventSub
+
+    /// Subscribes the EventSub WebSocket session to one event type.
+    public func subscribe(_ type: String, version: String, condition: [String: String], sessionID: String) async throws {
+        let body: JSON = [
+            "type": .string(type), "version": .string(version),
+            "condition": .object(condition.mapValues(JSON.string)),
+            "transport": ["method": "websocket", "session_id": .string(sessionID)],
+        ]
+        _ = try await helix("POST", "/eventsub/subscriptions", body: body)
+    }
+
+    /// Everyone connected to chat (needs moderator:read:chatters). Twitch
+    /// lists up to 1000 a page.
+    public func chatters(_ broadcasterID: String) async throws -> [Chatter] {
+        var out: [Chatter] = []
+        var cursor: String?
+        repeat {
+            var query = [("broadcaster_id", broadcasterID), ("moderator_id", broadcasterID), ("first", "1000")]
+            if let cursor { query.append(("after", cursor)) }
+            let r = try await helix("GET", "/chat/chatters", query: query)
+            out += (r["data"]?.array ?? []).compactMap { c in
+                guard let id = c["user_id"]?.string, let login = c["user_login"]?.string else { return nil }
+                return Chatter(id: id, login: login, displayName: c["user_name"]?.string ?? login)
+            }
+            cursor = r["pagination"]?["cursor"]?.string
+        } while cursor != nil && out.count < 5000
+        return out
+    }
+
+    /// Sends a chat message as the signed-in user.
+    public func sendChat(_ broadcasterID: String, sender: String, message: String) async throws {
+        let r = try await helix(
+            "POST", "/chat/messages",
+            body: [
+                "broadcaster_id": .string(broadcasterID), "sender_id": .string(sender),
+                "message": .string(String(message.prefix(500))),
+            ])
+        if r["data"]?[0]?["is_sent"]?.bool == false {
+            let reason = r["data"]?[0]?["drop_reason"]?["message"]?.string ?? "Twitch didn't send it"
+            throw TwitchError.http(status: 200, message: reason)
+        }
     }
 }

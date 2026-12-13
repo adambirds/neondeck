@@ -23,7 +23,7 @@ let package = Package(
         .target(name: "DeckUI", dependencies: ["DeckCore", "TwitchKit"]),
         // macOS only: window lookup, focus following, global hotkeys,
         // the overlay push server and reading OBS's local config.
-        .target(name: "MacSupport", dependencies: ["DeckCore"]),
+        .target(name: "MacSupport", dependencies: ["DeckCore", "TwitchKit"]),
         .executableTarget(
             name: "NeonDeck",
             dependencies: [

@@ -3,6 +3,7 @@ import DeckCore
 import Foundation
 import Network
 import OBSKit
+import TwitchKit
 
 /// A tiny WebSocket server on 127.0.0.1 that pushes overlay text to the OBS
 /// browser sources, so edits show up live without refreshing the pages.
@@ -61,6 +62,13 @@ public final class OverlayServer: OverlayPublishing {
         for c in clients.values { send(data, to: c) }
     }
 
+    /// Sends a Twitch alert once, to the pages open now (not replayed to
+    /// pages that connect later).
+    public func publishAlert(_ alert: TwitchAlert) {
+        guard let data = try? JSONEncoder().encode(OverlayMessage(type: "alert", data: alert)) else { return }
+        for c in clients.values { send(data, to: c) }
+    }
+
     private func accept(_ connection: NWConnection) {
         let key = ObjectIdentifier(connection)
         clients[key] = connection
@@ -111,7 +119,8 @@ public final class OverlayServer: OverlayPublishing {
 }
 
 /// What the overlay pages receive: {"type":"overlay","data":{...}} for the
-/// text and {"type":"avatar","data":{...}} for the avatar.
+/// text, {"type":"avatar","data":{...}} for the avatar and
+/// {"type":"alert","data":{...}} for Twitch alerts.
 struct OverlayMessage<Payload: Encodable>: Encodable {
     let type: String
     let data: Payload

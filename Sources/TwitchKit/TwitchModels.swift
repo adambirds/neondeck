@@ -188,5 +188,128 @@ public enum TwitchScopes {
         "moderator:manage:announcements",
         "moderator:read:followers",
         "channel:read:goals",
+        "user:read:chat",  // chat in the deck (EventSub)
+        "user:write:chat",
+        "moderator:read:chatters",
+        "channel:read:subscriptions",  // alerts
+        "bits:read",
     ]
+}
+
+/// One chat message, from EventSub's channel.chat.message.
+public struct ChatMessage: Sendable, Hashable, Identifiable {
+    public enum Part: Sendable, Hashable {
+        case text(String)
+        /// An emote: its name and Twitch's emote ID (for the image).
+        case emote(name: String, id: String)
+        case mention(String)
+    }
+
+    public var id: String
+    public var userID: String
+    public var login: String
+    public var displayName: String
+    /// The chatter's name colour, like "#FF4500", or nil if they never set one.
+    public var color: String?
+    /// Badge set IDs: broadcaster, moderator, vip, subscriber and so on.
+    public var badges: [String]
+    public var parts: [Part]
+    public var date: Date
+
+    public init(
+        id: String, userID: String, login: String, displayName: String, color: String? = nil, badges: [String] = [],
+        parts: [Part], date: Date = Date()
+    ) {
+        self.id = id
+        self.userID = userID
+        self.login = login
+        self.displayName = displayName
+        self.color = color
+        self.badges = badges
+        self.parts = parts
+        self.date = date
+    }
+
+    public var text: String {
+        parts.map {
+            switch $0 {
+            case .text(let t): return t
+            case .emote(let name, _): return name
+            case .mention(let m): return m
+            }
+        }.joined()
+    }
+
+    public static func emoteURL(_ id: String) -> URL? {
+        URL(string: "https://static-cdn.jtvnw.net/emoticons/v2/\(id)/default/dark/1.0")
+    }
+}
+
+/// Something worth an on-stream alert.
+public struct TwitchAlert: Codable, Sendable, Hashable, Identifiable {
+    public enum Kind: String, Codable, Sendable, CaseIterable {
+        case follow, sub, resub, giftSub, cheer, raid
+
+        public var title: String {
+            switch self {
+            case .follow: return "New follower"
+            case .sub: return "New subscriber"
+            case .resub: return "Resub"
+            case .giftSub: return "Gifted subs"
+            case .cheer: return "Cheer"
+            case .raid: return "Raid"
+            }
+        }
+    }
+
+    public var id: String
+    public var kind: Kind
+    /// Who did it ("Anonymous" for anonymous gifts and cheers).
+    public var user: String
+    /// Bits, gifted subs, raiders, or months for a resub. 0 when it doesn't apply.
+    public var amount: Int
+    /// "1000", "2000", "3000" for subs; empty otherwise.
+    public var tier: String
+    /// The viewer's message (cheers and resubs), if any.
+    public var message: String
+    public var date: Date
+
+    public init(
+        id: String = UUID().uuidString, kind: Kind, user: String, amount: Int = 0, tier: String = "",
+        message: String = "", date: Date = Date()
+    ) {
+        self.id = id
+        self.kind = kind
+        self.user = user
+        self.amount = amount
+        self.tier = tier
+        self.message = message
+        self.date = date
+    }
+
+    /// One line describing it, for the deck's chat feed.
+    public var summary: String {
+        let tierName = tier == "2000" ? " (tier 2)" : tier == "3000" ? " (tier 3)" : ""
+        switch kind {
+        case .follow: return "\(user) followed"
+        case .sub: return "\(user) subscribed\(tierName)"
+        case .resub: return "\(user) resubscribed\(amount > 0 ? " for \(amount) months" : "")\(tierName)"
+        case .giftSub: return "\(user) gifted \(amount) sub\(amount == 1 ? "" : "s")\(tierName)"
+        case .cheer: return "\(user) cheered \(amount) bits"
+        case .raid: return "\(user) is raiding with \(amount) viewer\(amount == 1 ? "" : "s")"
+        }
+    }
+}
+
+/// Someone connected to the channel's chat.
+public struct Chatter: Sendable, Hashable, Identifiable {
+    public var id: String
+    public var login: String
+    public var displayName: String
+
+    public init(id: String, login: String, displayName: String) {
+        self.id = id
+        self.login = login
+        self.displayName = displayName
+    }
 }

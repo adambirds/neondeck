@@ -286,3 +286,20 @@ import TwitchKit
         #expect(Set(d.compactMap(\.combo)).count == d.compactMap(\.combo).count)
     }
 }
+
+@Suite struct ChatSettingsTests {
+    @Test func olderTwitchSettingsGetChatDefaults() throws {
+        let s = try JSONDecoder().decode(TwitchSettings.self, from: Data(#"{"clientID":"x"}"#.utf8))
+        #expect(s.clientID == "x")
+        #expect(s.chatSound)
+        #expect(s.chatSoundName == "Pop")
+        #expect(s.alertsOnStream)
+    }
+
+    @Test func alertsEncodeForTheOverlay() throws {
+        let a = TwitchAlert(id: "1", kind: .giftSub, user: "G", amount: 3, tier: "1000", date: Date(timeIntervalSince1970: 0))
+        let json = String(decoding: try JSONEncoder().encode(a), as: UTF8.self)
+        #expect(json.contains(#""kind":"giftSub""#))
+        #expect(json.contains(#""amount":3"#))
+    }
+}

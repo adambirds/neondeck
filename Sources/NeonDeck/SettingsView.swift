@@ -267,7 +267,7 @@ struct AvatarSettingsView: View {
                     store.settings.moodSeconds == 0 ? "Moods stay until cleared" : "Moods last \(Int(store.settings.moodSeconds)) s",
                     value: binding(\.moodSeconds), in: 0...30, step: 1)
                 Toggle("Fall asleep on the BRB scene", isOn: binding(\.avatarSleepsOnBRB))
-                Toggle("Look happy when someone follows on Twitch", isOn: binding(\.avatarHappyOnFollow))
+                Toggle("Look happy on Twitch follows, subs, bits and raids", isOn: binding(\.avatarHappyOnFollow))
             } header: {
                 Text("Moods")
             }
@@ -386,6 +386,33 @@ struct TwitchSettingsView: View {
                 Toggle(
                     "Copy the Twitch category into the overlays' \"Now playing\"",
                     isOn: Binding(get: { twitch.settings.syncNowPlaying }, set: { on in edit { $0.syncNowPlaying = on } }))
+            }
+            Section {
+                Toggle(
+                    "Play a sound for new chat messages",
+                    isOn: Binding(get: { twitch.settings.chatSound }, set: { on in edit { $0.chatSound = on } }))
+                HStack {
+                    Picker(
+                        "Sound",
+                        selection: Binding(
+                            get: { twitch.settings.chatSoundName }, set: { name in edit { $0.chatSoundName = name } })
+                    ) {
+                        ForEach(TwitchSettings.chatSounds, id: \.self) { Text($0).tag($0) }
+                    }
+                    Button("Play") { NSSound(named: NSSound.Name(twitch.settings.chatSoundName))?.play() }
+                }
+                .disabled(!twitch.settings.chatSound)
+                Toggle(
+                    "Show follows, subs, bits and raids on the alerts overlay",
+                    isOn: Binding(get: { twitch.settings.alertsOnStream }, set: { on in edit { $0.alertsOnStream = on } }))
+            } header: {
+                Text("Chat and alerts")
+            } footer: {
+                Text(
+                    "Your own messages don't make a sound. If OBS captures your Mac's desktop audio, viewers hear the chat sound too. The alerts overlay is alerts.html in the overlays folder."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
