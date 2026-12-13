@@ -7,6 +7,8 @@ public enum EventSubEvent: Sendable, Equatable {
     case alert(TwitchAlert)
     case messageDeleted(id: String)
     case chatCleared
+    case hypeTrain(HypeTrain)
+    case goal(TwitchGoal, ended: Bool)
 }
 
 /// One message from the EventSub WebSocket, already understood.
@@ -35,6 +37,12 @@ public enum EventSubSubscriptions {
             ("channel.subscription.gift", "1", channel),
             ("channel.cheer", "1", channel),
             ("channel.raid", "1", ["to_broadcaster_user_id": userID]),
+            ("channel.hype_train.begin", "2", channel),
+            ("channel.hype_train.progress", "2", channel),
+            ("channel.hype_train.end", "2", channel),
+            ("channel.goal.begin", "1", channel),
+            ("channel.goal.progress", "1", channel),
+            ("channel.goal.end", "1", channel),
         ]
     }
 }
@@ -121,9 +129,33 @@ public enum EventSubParser {
         case "channel.raid":
             return .alert(
                 TwitchAlert(kind: .raid, user: name("from_broadcaster_user"), amount: e["viewers"]?.int ?? 0, date: now))
+        case "channel.hype_train.begin", "channel.hype_train.progress":
+            return .hypeTrain(
+                HypeTrain(
+                    active: true, level: e["level"]?.int ?? 1, progress: e["progress"]?.int ?? 0,
+                    goal: e["goal"]?.int ?? 0, total: e["total"]?.int ?? 0,
+                    expiresAt: e["expires_at"]?.string.flatMap(date)))
+        case "channel.hype_train.end":
+            return .hypeTrain(HypeTrain(active: false, level: e["level"]?.int ?? 0, total: e["total"]?.int ?? 0))
+        case "channel.goal.begin", "channel.goal.progress", "channel.goal.end":
+            guard let id = e["id"]?.string else { return nil }
+            return .goal(
+                TwitchGoal(
+                    id: id, type: e["type"]?.string ?? "", description: e["description"]?.string ?? "",
+                    current: e["current_amount"]?.int ?? 0, target: e["target_amount"]?.int ?? 0),
+                ended: type == "channel.goal.end")
         default:
             return nil
         }
+    }
+
+    /// Twitch's timestamps, with or without fractional seconds.
+    static func date(_ s: String) -> Date? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: s) { return d }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: s)
     }
 }
 

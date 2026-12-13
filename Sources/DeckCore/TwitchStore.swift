@@ -109,6 +109,13 @@ public final class TwitchStore {
     public private(set) var chatState = EventSubSocket.State.disconnected
     /// The saved sign-in predates chat and alerts: signing in again adds them.
     public private(set) var needsReauth = false
+    /// The hype train, while one runs.
+    public private(set) var hypeTrain = HypeTrain.idle
+    /// The chat message shown big on stream.
+    public private(set) var highlighted: ChatMessage?
+    @ObservationIgnored private var highlightTask: Task<Void, Never>?
+    /// Seconds a highlighted message stays on stream.
+    public static let highlightSeconds = 20
     /// Plays the chat sound. The Mac app sets this.
     @ObservationIgnored public var playSound: ((String) -> Void)?
     @ObservationIgnored private let eventSub = EventSubSocket()
@@ -116,7 +123,10 @@ public final class TwitchStore {
     public static let feedLimit = 300
 
     @ObservationIgnored public weak var deck: DeckStore? {
-        didSet { publishCredits() }
+        didSet {
+            publishCredits()
+            publishWidgets()
+        }
     }
     /// This stream and past ones, for credits, the recap and history.
     public let sessions: StreamSessionStore
@@ -275,7 +285,7 @@ public final class TwitchStore {
                 deck.setMood(.happy, toggle: false)
             }
             followers = count
-            goals = try await client.goals(user.id)
+            setGoals(try await client.goals(user.id))
             if !needsReauth, let list = try? await client.chatters(user.id) {
                 chatters = list.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
             }
@@ -484,8 +494,21 @@ public final class TwitchStore {
             showAlert(alert)
         case .messageDeleted(let id):
             feed.removeAll { $0.id == id }
+            if highlighted?.id == id { clearHighlight() }
         case .chatCleared:
             feed.removeAll { if case .message = $0 { return true } else { return false } }
+            if highlighted != nil { clearHighlight() }
+        case .hypeTrain(let train):
+            hypeTrain = train
+            deck?.overlayPublisher?.publishHype(train)
+        case .goal(let goal, let ended):
+            var list = goals
+            if let i = list.firstIndex(where: { $0.id == goal.id }) {
+                if ended { list.remove(at: i) } else { list[i] = goal }
+            } else if !ended {
+                list.append(goal)
+            }
+            setGoals(list)
         }
     }
 
@@ -518,6 +541,57 @@ public final class TwitchStore {
     }
 
     public func clearFeed() { feed = [] }
+
+    private func setGoals(_ new: [TwitchGoal]) {
+        guard new != goals else { return }
+        goals = new
+        deck?.overlayPublisher?.publishGoals(new)
+    }
+
+    // MARK: - Moderation and highlights
+
+    /// Shows a chat message big on stream for a while.
+    public func highlight(_ message: ChatMessage) {
+        highlighted = message
+        deck?.overlayPublisher?.publishHighlight(OverlayHighlight(message))
+        highlightTask?.cancel()
+        highlightTask = Task {
+            try? await Task.sleep(for: .seconds(Self.highlightSeconds))
+            guard !Task.isCancelled else { return }
+            clearHighlight()
+        }
+    }
+
+    public func clearHighlight() {
+        highlightTask?.cancel()
+        highlighted = nil
+        deck?.overlayPublisher?.publishHighlight(OverlayHighlight(nil))
+    }
+
+    public func deleteMessage(_ message: ChatMessage) {
+        run("mod") { user in
+            try await self.client.deleteChatMessage(user.id, messageID: message.id)
+            self.report("Message deleted")
+        }
+    }
+
+    /// Times out the sender; nil seconds bans them.
+    public func timeout(_ message: ChatMessage, seconds: Int?) {
+        run("mod") { user in
+            try await self.client.ban(user.id, userID: message.userID, seconds: seconds)
+            if let seconds {
+                self.report("\(message.displayName) timed out for \(DeckFormat.duration(TimeInterval(seconds)))")
+            } else {
+                self.report("\(message.displayName) banned")
+            }
+        }
+    }
+
+    /// Sends the current goals, hype train and highlight again (when the overlay link comes up).
+    public func publishWidgets() {
+        deck?.overlayPublisher?.publishGoals(goals)
+        deck?.overlayPublisher?.publishHype(hypeTrain)
+    }
 
     private func append(_ item: ChatFeedItem) {
         feed.append(item)

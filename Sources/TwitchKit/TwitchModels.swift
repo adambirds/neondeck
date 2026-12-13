@@ -88,7 +88,7 @@ public enum TwitchTags {
 
 /// A creator goal (followers, subs and so on). Goals are read-only through
 /// the API: they're created and edited in the Twitch dashboard.
-public struct TwitchGoal: Sendable, Hashable, Identifiable {
+public struct TwitchGoal: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var type: String
     public var description: String
@@ -330,4 +330,62 @@ public struct LiveStream: Sendable, Equatable {
         self.startedAt = startedAt
         self.viewers = viewers
     }
+}
+
+/// A hype train, from EventSub. Sent to the overlay as {"type":"hype"}.
+public struct HypeTrain: Codable, Sendable, Equatable {
+    public var active: Bool
+    public var level: Int
+    /// Points towards the next level, out of `goal`.
+    public var progress: Int
+    public var goal: Int
+    public var total: Int
+    public var expiresAt: Date?
+
+    public init(active: Bool, level: Int, progress: Int = 0, goal: Int = 0, total: Int = 0, expiresAt: Date? = nil) {
+        self.active = active
+        self.level = level
+        self.progress = progress
+        self.goal = goal
+        self.total = total
+        self.expiresAt = expiresAt
+    }
+
+    public static let idle = HypeTrain(active: false, level: 0)
+}
+
+/// A chat message as the overlay draws it.
+public struct OverlayChat: Codable, Sendable, Equatable {
+    public struct Part: Codable, Sendable, Equatable {
+        public var type: String
+        public var text: String
+        public var emote: String?
+    }
+
+    public var id: String
+    public var name: String
+    public var color: String?
+    public var badges: [String]
+    public var parts: [Part]
+
+    public init(_ m: ChatMessage) {
+        id = m.id
+        name = m.displayName
+        color = m.color
+        badges = m.badges
+        parts = m.parts.map {
+            switch $0 {
+            case .text(let t): return Part(type: "text", text: t, emote: nil)
+            case .mention(let t): return Part(type: "mention", text: t, emote: nil)
+            case .emote(let name, let id): return Part(type: "emote", text: name, emote: id)
+            }
+        }
+    }
+}
+
+/// The message highlighted on stream, or none. Sent as {"type":"highlight"}.
+public struct OverlayHighlight: Codable, Sendable, Equatable {
+    public var message: OverlayChat?
+
+    public init(_ message: ChatMessage?) { self.message = message.map(OverlayChat.init) }
 }

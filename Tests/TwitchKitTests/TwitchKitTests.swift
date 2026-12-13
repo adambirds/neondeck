@@ -220,3 +220,41 @@ private func body(_ request: URLRequest) -> String {
             == ["to_broadcaster_user_id": "1"])
     }
 }
+
+@Suite struct HypeAndGoalTests {
+    private func note(_ type: String, _ event: String) -> EventSubEvent? {
+        let text = #"{"metadata":{"message_id":"x","message_type":"notification"},"payload":{"subscription":{"type":"\#(type)"},"event":\#(event)}}"#
+        if case .notification(_, let e) = EventSubParser.parse(text) { return e }
+        return nil
+    }
+
+    @Test func hypeTrainProgressAndEnd() {
+        let progress = note(
+            "channel.hype_train.progress",
+            #"{"level":2,"progress":300,"goal":1000,"total":1500,"expires_at":"2026-12-13T01:00:00.123Z"}"#)
+        guard case .hypeTrain(let t) = progress else {
+            Issue.record("no train")
+            return
+        }
+        #expect(t.active && t.level == 2 && t.progress == 300 && t.goal == 1000)
+        #expect(t.expiresAt != nil)
+        #expect(note("channel.hype_train.end", #"{"level":3,"total":2000}"#) == .hypeTrain(HypeTrain(active: false, level: 3, total: 2000)))
+    }
+
+    @Test func goalsUpdateAndEnd() {
+        let g = TwitchGoal(id: "g1", type: "follower", description: "200 follows", current: 150, target: 200)
+        #expect(
+            note("channel.goal.progress", #"{"id":"g1","type":"follower","description":"200 follows","current_amount":150,"target_amount":200}"#)
+                == .goal(g, ended: false))
+        #expect(
+            note("channel.goal.end", #"{"id":"g1","type":"follower","description":"200 follows","current_amount":150,"target_amount":200}"#)
+                == .goal(g, ended: true))
+    }
+
+    @Test func overlayChatFlattensParts() {
+        let m = ChatMessage(id: "1", userID: "2", login: "a", displayName: "A", parts: [.text("hi "), .emote(name: "Kappa", id: "25")])
+        let o = OverlayChat(m)
+        #expect(o.parts.map(\.type) == ["text", "emote"])
+        #expect(o.parts[1].emote == "25")
+    }
+}

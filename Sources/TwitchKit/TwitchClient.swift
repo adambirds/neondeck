@@ -353,4 +353,22 @@ public final class TwitchClient {
             throw TwitchError.http(status: 200, message: reason)
         }
     }
+
+    // MARK: - Moderation
+
+    public func deleteChatMessage(_ broadcasterID: String, messageID: String) async throws {
+        _ = try await helix(
+            "DELETE", "/moderation/chat",
+            query: [("broadcaster_id", broadcasterID), ("moderator_id", broadcasterID), ("message_id", messageID)])
+    }
+
+    /// Bans a user, or times them out for `seconds` (1 to 1,209,600).
+    public func ban(_ broadcasterID: String, userID: String, seconds: Int? = nil, reason: String = "") async throws {
+        var data: [String: JSON] = ["user_id": .string(userID)]
+        if let seconds { data["duration"] = .int(seconds) }
+        if !reason.isEmpty { data["reason"] = .string(String(reason.prefix(500))) }
+        _ = try await helix(
+            "POST", "/moderation/bans", query: [("broadcaster_id", broadcasterID), ("moderator_id", broadcasterID)],
+            body: ["data": .object(data)])
+    }
 }
