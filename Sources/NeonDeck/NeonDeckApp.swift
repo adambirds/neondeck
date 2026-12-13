@@ -20,10 +20,10 @@ struct NeonDeckApp: App {
     var body: some Scene {
         Window(AppFlavour.isDev ? "NeonDeck Dev" : "NeonDeck", id: "deck") {
             DeckView(store: model.store, twitch: model.twitch, appIcon: { AppCatalog.icon(bundleID: $0).map(Image.init(nsImage:)) })
-                .frame(minWidth: 760, minHeight: 600)
+                .frame(minWidth: 900, minHeight: 600)
                 .background(WindowLevelSetter(floating: model.store.settings.floatOnTop))
         }
-        .defaultSize(width: 980, height: 760)
+        .defaultSize(width: 1240, height: 780)
         .commands {
             UpdateCommands(updates: updates)
             CommandMenu("Deck") {
@@ -97,6 +97,7 @@ final class AppModel {
         registerHotkeys(store.hotkeys)
 
         twitch.deck = store
+        twitch.playSound = { name in NSSound(named: NSSound.Name(name))?.play() }
         store.onProgramSceneChanged = { [weak self] scene in self?.twitch.programSceneChanged(scene) }
         store.onTwitchHotkey = { [weak self] action in self?.twitch.runHotkey(action) }
         twitch.start()

@@ -42,8 +42,16 @@ public struct TwitchSettings: Codable, Sendable, Equatable {
     public var offerPresetOnScene = true
     /// Copy the category into the overlays' "Now playing" when it changes.
     public var syncNowPlaying = true
+    /// Play a sound when a chat message arrives.
+    public var chatSound = true
+    /// A macOS system sound: Pop, Ping, Glass, Tink and so on.
+    public var chatSoundName = "Pop"
+    /// Send follows, subs, cheers and raids to the alerts overlay.
+    public var alertsOnStream = true
 
     public init() {}
+
+    public static let chatSounds = ["Pop", "Ping", "Glass", "Tink", "Purr", "Bottle", "Frog", "Hero", "Morse", "Submarine"]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -52,6 +60,22 @@ public struct TwitchSettings: Codable, Sendable, Equatable {
         presets = try c.decodeIfPresent([TwitchPreset].self, forKey: .presets) ?? d.presets
         offerPresetOnScene = try c.decodeIfPresent(Bool.self, forKey: .offerPresetOnScene) ?? d.offerPresetOnScene
         syncNowPlaying = try c.decodeIfPresent(Bool.self, forKey: .syncNowPlaying) ?? d.syncNowPlaying
+        chatSound = try c.decodeIfPresent(Bool.self, forKey: .chatSound) ?? d.chatSound
+        chatSoundName = try c.decodeIfPresent(String.self, forKey: .chatSoundName) ?? d.chatSoundName
+        alertsOnStream = try c.decodeIfPresent(Bool.self, forKey: .alertsOnStream) ?? d.alertsOnStream
+    }
+}
+
+/// A line in the deck's chat: a message, or an alert shown among them.
+public enum ChatFeedItem: Sendable, Hashable, Identifiable {
+    case message(ChatMessage)
+    case alert(TwitchAlert, test: Bool)
+
+    public var id: String {
+        switch self {
+        case .message(let m): return m.id
+        case .alert(let a, _): return a.id
+        }
     }
 }
 
@@ -78,6 +102,18 @@ public final class TwitchStore {
     public private(set) var lastClipURL: URL?
     public private(set) var raidTarget: String?
     public private(set) var busy: Set<String> = []
+    /// Chat and alerts, oldest first.
+    public private(set) var feed: [ChatFeedItem] = []
+    /// Who's in chat, refreshed every 30 seconds.
+    public private(set) var chatters: [Chatter] = []
+    public private(set) var chatState = EventSubSocket.State.disconnected
+    /// The saved sign-in predates chat and alerts: signing in again adds them.
+    public private(set) var needsReauth = false
+    /// Plays the chat sound. The Mac app sets this.
+    @ObservationIgnored public var playSound: ((String) -> Void)?
+    @ObservationIgnored private let eventSub = EventSubSocket()
+    @ObservationIgnored private var lastSound = Date.distantPast
+    public static let feedLimit = 300
 
     @ObservationIgnored public weak var deck: DeckStore?
     @ObservationIgnored private let client: TwitchClient
@@ -154,6 +190,10 @@ public final class TwitchStore {
     public func signOut() {
         pollTask?.cancel()
         pollTask = nil
+        eventSub.disconnect()
+        feed = []
+        chatters = []
+        needsReauth = false
         Task { await client.signOut() }
         auth = .signedOut
         channel = nil
@@ -167,8 +207,11 @@ public final class TwitchStore {
             let me = try await client.me()
             auth = .signedIn(me)
             lastValidated = Date()
+            let scopes = Set(try await client.validate())
+            needsReauth = !Set(TwitchScopes.all).isSubset(of: scopes)
             await refreshChannel()
             startPolling()
+            startEventSub(me)
         } catch {
             auth = .signedOut
             report(error)
@@ -201,11 +244,16 @@ public final class TwitchStore {
         do {
             viewers = try await client.viewerCount(user.id)
             let count = try await client.followerCount(user.id)
-            if let before = followers, count > before, let deck, deck.settings.avatarHappyOnFollow {
+            if chatState != .connected, let before = followers, count > before, let deck,
+                deck.settings.avatarHappyOnFollow
+            {
                 deck.setMood(.happy, toggle: false)
             }
             followers = count
             goals = try await client.goals(user.id)
+            if !needsReauth, let list = try? await client.chatters(user.id) {
+                chatters = list.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+            }
         } catch {
             handleSignedOut(error)
         }
@@ -215,6 +263,7 @@ public final class TwitchStore {
         if case TwitchError.notSignedIn = error {
             pollTask?.cancel()
             pollTask = nil
+            eventSub.disconnect()
             auth = .signedOut
             report("Twitch sign-in expired. Sign in again in the Twitch tab.", isError: true)
         }
@@ -368,6 +417,82 @@ public final class TwitchStore {
         case .twitchPreset(let i): if settings.presets.indices.contains(i) { applyPreset(settings.presets[i]) }
         default: break
         }
+    }
+
+    // MARK: - Chat and alerts
+
+    private func startEventSub(_ me: TwitchUser) {
+        guard !needsReauth else { return }
+        eventSub.onStateChange = { [weak self] state in self?.chatState = state }
+        eventSub.onEvent = { [weak self] event in self?.received(event) }
+        eventSub.onSession = { [weak self] sessionID in await self?.subscribe(sessionID, userID: me.id) }
+        eventSub.disconnect()
+        eventSub.connect()
+    }
+
+    private func subscribe(_ sessionID: String, userID: String) async {
+        var failed: [String] = []
+        for sub in EventSubSubscriptions.all(for: userID) {
+            do {
+                try await client.subscribe(sub.type, version: sub.version, condition: sub.condition, sessionID: sessionID)
+            } catch {
+                failed.append(sub.type)
+            }
+        }
+        if !failed.isEmpty { report("Twitch didn't allow: \(failed.joined(separator: ", "))", isError: true) }
+    }
+
+    func received(_ event: EventSubEvent) {
+        switch event {
+        case .chat(let message):
+            append(.message(message))
+            if settings.chatSound, message.userID != user?.id, Date().timeIntervalSince(lastSound) > 1 {
+                lastSound = Date()
+                playSound?(settings.chatSoundName)
+            }
+        case .alert(let alert):
+            append(.alert(alert, test: false))
+            showAlert(alert)
+        case .messageDeleted(let id):
+            feed.removeAll { $0.id == id }
+        case .chatCleared:
+            feed.removeAll { if case .message = $0 { return true } else { return false } }
+        }
+    }
+
+    private func showAlert(_ alert: TwitchAlert) {
+        if settings.alertsOnStream { deck?.overlayPublisher?.publishAlert(alert) }
+        if let deck, deck.settings.avatarHappyOnFollow { deck.setMood(.happy, toggle: false) }
+    }
+
+    /// Plays a made-up alert on the overlay, to check how it looks.
+    public func testAlert(_ kind: TwitchAlert.Kind) {
+        let amount: Int = switch kind {
+        case .follow, .sub: 0
+        case .resub: 6
+        case .giftSub: 5
+        case .cheer: 500
+        case .raid: 42
+        }
+        let message = kind == .cheer || kind == .resub ? "This is a test alert from NeonDeck" : ""
+        let alert = TwitchAlert(kind: kind, user: "NeonDeckTest", amount: amount, tier: "1000", message: message)
+        append(.alert(alert, test: true))
+        showAlert(alert)
+    }
+
+    public func sendChat(_ text: String) {
+        let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else { return }
+        run("chat") { user in
+            try await self.client.sendChat(user.id, sender: user.id, message: message)
+        }
+    }
+
+    public func clearFeed() { feed = [] }
+
+    private func append(_ item: ChatFeedItem) {
+        feed.append(item)
+        if feed.count > Self.feedLimit { feed.removeFirst(feed.count - Self.feedLimit) }
     }
 
     // MARK: - Settings

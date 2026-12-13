@@ -30,6 +30,10 @@ OBS over obs-websocket v5 and sits on a spare monitor.
   offered when OBS changes scene), see viewers, followers and goal progress,
   and drop markers, make clips, run ads, raid, shout out and post chat
   announcements. See [Twitch](#twitch).
+- **Chat and alerts**: Twitch chat beside the deck with a sound for new
+  messages, who's in chat, a Chat tab to read and reply, and follows, subs,
+  bits and raids sent to the overlays' alerts page. See
+  [Chat and alerts](#chat-and-alerts).
 - **Global hotkeys** that work from any app. Change them in Settings (⌘,).
 
 | Default hotkey | Action |
@@ -177,6 +181,32 @@ into the overlays' "Now playing" (Settings → Twitch).
 
 `TwitchKit` holds the API client and is shared, like `OBSKit`, so an iPad
 build gets Twitch too.
+
+## Twitch
+
+Register an app at [dev.twitch.tv/console](https://dev.twitch.tv/console)
+with Client Type **Public** and OAuth redirect URL `http://localhost`, paste
+its Client ID into Settings → Twitch, then **Sign in with Twitch** and
+approve the code on twitch.tv/activate. The Client ID stays in this Mac's
+settings and the sign-in in its Keychain.
+
+## Chat and alerts
+
+Once signed in, NeonDeck connects to Twitch EventSub and gets:
+
+- **Chat**, in a column beside the deck (hide it with the sidebar button in
+  the header) and on the **Chat** tab, with emotes, name colours, badges and
+  a box to reply. New messages play a sound (Settings → Twitch picks it, or
+  turns it off). Your own messages stay quiet. If OBS captures your Mac's
+  desktop audio, viewers hear the sound too.
+- **Who's in chat**, refreshed every 30 seconds.
+- **Alerts** for follows, subs, resubs, gifted subs, cheers and raids. They
+  show in the chat feed and go to the overlays' `alerts.html` over the live
+  link. The Chat tab has test buttons for each one. With the avatar showing,
+  it also looks happy.
+
+Chat and alerts need more Twitch permissions than earlier versions asked
+for. If you signed in before, NeonDeck asks you to sign in again.
 
 ## Layout
 

@@ -12,11 +12,21 @@ public struct DeckView: View {
     let showHotkeys: Bool
 
     @State private var tab = Tab.deck
+    @AppStorage("showChatSidebar") private var showChatSidebar = true
 
     enum Tab: String, CaseIterable {
         case deck = "Deck"
+        case chat = "Chat"
         case overlay = "Overlay text"
         case twitch = "Twitch"
+
+        var needsTwitch: Bool { self == .chat || self == .twitch }
+    }
+
+    /// Signed in to Twitch, so chat can show.
+    private var chatTwitch: TwitchStore? {
+        guard let twitch, twitch.user != nil else { return nil }
+        return twitch
     }
 
     public init(
@@ -37,23 +47,20 @@ public struct DeckView: View {
                 if let offer = twitch?.presetOffer { presetOfferBar(offer) }
                 if tab == .twitch, let twitch {
                     TwitchView(twitch: twitch, deck: store, hint: hint)
-                } else if tab == .deck {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 22) {
-                            scenesSection
-                            codingSection
-                            cameraSection
-                            HStack(alignment: .top, spacing: 22) {
-                                audioSection
-                                broadcastSection
-                            }
-                        }
-                        .padding(.bottom, 8)
+                } else if tab == .chat, let twitch {
+                    if twitch.user != nil {
+                        ChatTabView(twitch: twitch) { tab = .twitch }
+                    } else {
+                        TwitchView(twitch: twitch, deck: store, hint: hint)
                     }
-                    .scrollIndicators(.never)
-                    .disabled(!store.connection.isConnected)
-                    .opacity(store.connection.isConnected ? 1 : 0.35)
-                    .overlay { if !store.connection.isConnected { connectionPanel } }
+                } else if tab == .deck {
+                    HStack(alignment: .top, spacing: 20) {
+                        deckGrid
+                        if showChatSidebar, let twitch = chatTwitch {
+                            ChatSidebar(twitch: twitch) { tab = .twitch }
+                                .frame(width: 300)
+                        }
+                    }
                 } else {
                     OverlayEditorView(store: store)
                 }
@@ -74,6 +81,27 @@ public struct DeckView: View {
         }
         .animation(.spring(duration: 0.3), value: store.notice)
         .preferredColorScheme(.dark)
+    }
+
+    // MARK: - Deck grid
+
+    private var deckGrid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                scenesSection
+                codingSection
+                cameraSection
+                HStack(alignment: .top, spacing: 22) {
+                    audioSection
+                    broadcastSection
+                }
+            }
+            .padding(.bottom, 8)
+        }
+        .scrollIndicators(.never)
+        .disabled(!store.connection.isConnected)
+        .opacity(store.connection.isConnected ? 1 : 0.35)
+        .overlay { if !store.connection.isConnected { connectionPanel } }
     }
 
     // MARK: - Header
@@ -106,12 +134,22 @@ public struct DeckView: View {
                 }
             }
             Spacer()
+            if tab == .deck, chatTwitch != nil {
+                Button {
+                    showChatSidebar.toggle()
+                } label: {
+                    Image(systemName: "sidebar.right")
+                        .foregroundStyle(showChatSidebar ? Neon.violet : Neon.dim)
+                }
+                .buttonStyle(.borderless)
+                .help(showChatSidebar ? "Hide chat" : "Show chat")
+            }
             Picker("", selection: $tab) {
-                ForEach(Tab.allCases.filter { $0 != .twitch || twitch != nil }, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(Tab.allCases.filter { !$0.needsTwitch || twitch != nil }, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: twitch == nil ? 220 : 300)
+            .frame(width: twitch == nil ? 220 : 380)
         }
     }
 
