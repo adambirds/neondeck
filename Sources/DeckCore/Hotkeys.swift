@@ -19,6 +19,8 @@ public enum HotkeyAction: Codable, Sendable, Hashable, Identifiable {
     case cycleCamera
     /// Pulls an avatar mood (pressing it again clears it).
     case mood(AvatarMood)
+    /// Saves and plays the last moments of the stream.
+    case instantReplay
 
     public var id: String {
         switch self {
@@ -33,6 +35,7 @@ public enum HotkeyAction: Codable, Sendable, Hashable, Identifiable {
         case .twitchPreset(let i): return "twitch.preset.\(i)"
         case .cycleCamera: return "camera.cycle"
         case .mood(let mood): return "mood.\(mood.rawValue)"
+        case .instantReplay: return "replay"
         }
     }
 }
@@ -100,7 +103,8 @@ public struct HotkeyBinding: Codable, Sendable, Hashable, Identifiable {
     /// desktop, ⌃⌥⌘ M / P / F / B for mic, panic, auto-follow and
     /// background removal, ⌃⌥⌘K for a Twitch stream marker, ⌃⌥⌘C to cycle
     /// camera / avatar / off, and ⌃⌥⌘ H / O / A / S for the avatar's happy,
-    /// shocked, angry and smug moods. Twitch presets start without a combo.
+    /// shocked, angry and smug moods, ⌃⌥⌘R for an instant replay. Twitch
+    /// presets start without a combo.
     public static func defaults(sceneCount: Int, appCount: Int, presetCount: Int = 0) -> [HotkeyBinding] {
         let hyper = KeyCombo.control | KeyCombo.option | KeyCombo.command
         let ctrlOpt = KeyCombo.control | KeyCombo.option
@@ -122,6 +126,7 @@ public struct HotkeyBinding: Codable, Sendable, Hashable, Identifiable {
         for mood in AvatarMood.allCases {
             out.append(HotkeyBinding(action: .mood(mood), combo: KeyCombo(keyCode: moodKeys[mood]!, modifiers: hyper)))
         }
+        out.append(HotkeyBinding(action: .instantReplay, combo: KeyCombo(keyCode: 15, modifiers: hyper)))  // R
         for i in 0..<presetCount { out.append(HotkeyBinding(action: .twitchPreset(i), combo: nil)) }
         return out
     }

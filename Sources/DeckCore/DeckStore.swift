@@ -66,6 +66,8 @@ public final class DeckStore {
     public private(set) var connection: OBSConnectionState = .disconnected
     /// Deck scenes (those matching the prefix), bottom of OBS's list first.
     public private(set) var scenes: [String] = []
+    /// Every OBS scene, deck or not.
+    @ObservationIgnored private var scenesAll: [String] = []
     public private(set) var programScene: String?
     public private(set) var micMuted = false
     public private(set) var gameAudioMuted = false
@@ -81,6 +83,16 @@ public final class DeckStore {
     public private(set) var backgroundRemovalAvailable = false
     public private(set) var backgroundRemovalOn = false
     public private(set) var stream = OutputStatus()
+    public private(set) var health = StreamHealth()
+    /// OBS has the replay buffer turned on in its output settings.
+    public private(set) var replayAvailable = false
+    public private(set) var replayBufferActive = false
+    /// A replay is on screen.
+    public private(set) var replayPlaying = false
+    @ObservationIgnored private var sceneBeforeReplay: String?
+    @ObservationIgnored private var lastBytes: (bytes: Int, at: Date)?
+    @ObservationIgnored private var lastFrames: (render: Int, renderSkipped: Int, output: Int, outputSkipped: Int)?
+    @ObservationIgnored private var statsTick = 0
     public private(set) var record = OutputStatus()
     public private(set) var currentView: ViewTarget?
     public private(set) var busyView: ViewTarget?
@@ -260,6 +272,7 @@ public final class DeckStore {
         }
         // obs-websocket numbers scenes from the bottom of OBS's list up, which
         // for the CAGWA scenes is stream order: Starting Soon first.
+        scenesAll = all.map(\.0)
         scenes = all.sorted { $0.1 < $1.1 }.map(\.0).filter { $0.hasPrefix(settings.scenePrefix) }
     }
 
@@ -297,13 +310,115 @@ public final class DeckStore {
                 timecode: DeckFormat.timecode(s["outputTimecode"]?.string ?? "00:00:00"),
                 skippedFrames: s["outputSkippedFrames"]?.int ?? 0,
                 totalFrames: s["outputTotalFrames"]?.int ?? 0,
-                congestion: s["outputCongestion"]?.double ?? 0)
+                congestion: s["outputCongestion"]?.double ?? 0,
+                bytes: s["outputBytes"]?.int ?? 0)
+            updateBitrate(Date())
+        }
+        statsTick += 1
+        if statsTick % 2 == 0 { await pollStats() }
+        if statsTick % 5 == 1 {
+            if let r = try? await obs.request("GetReplayBufferStatus") {
+                replayAvailable = true
+                replayBufferActive = r["outputActive"]?.bool ?? false
+            } else {
+                replayAvailable = false
+                replayBufferActive = false
+            }
         }
         if let r = try? await obs.request("GetRecordStatus") {
             record = OutputStatus(
                 active: r["outputActive"]?.bool ?? false,
                 timecode: DeckFormat.timecode(r["outputTimecode"]?.string ?? "00:00:00"))
         }
+    }
+
+    private func updateBitrate(_ now: Date) {
+        defer { lastBytes = stream.active ? (stream.bytes, now) : nil }
+        guard stream.active else {
+            health.bitrateKbps = 0
+            return
+        }
+        guard let last = lastBytes, stream.bytes >= last.bytes else { return }
+        let seconds = now.timeIntervalSince(last.at)
+        guard seconds > 0.2 else { return }
+        health.bitrateKbps = Double(stream.bytes - last.bytes) * 8 / 1000 / seconds
+        health.bitrateHistory.append(health.bitrateKbps)
+        if health.bitrateHistory.count > StreamHealth.historyLength { health.bitrateHistory.removeFirst() }
+    }
+
+    private func pollStats() async {
+        guard let s = try? await obs.request("GetStats") else { return }
+        health.cpuPercent = s["cpuUsage"]?.double ?? 0
+        health.memoryMB = s["memoryUsage"]?.double ?? 0
+        health.fps = s["activeFps"]?.double ?? 0
+        health.renderMs = s["averageFrameRenderTime"]?.double ?? 0
+        health.diskGB = (s["availableDiskSpace"]?.double ?? 0) / 1024
+        let now = (
+            render: s["renderTotalFrames"]?.int ?? 0, renderSkipped: s["renderSkippedFrames"]?.int ?? 0,
+            output: s["outputTotalFrames"]?.int ?? 0, outputSkipped: s["outputSkippedFrames"]?.int ?? 0
+        )
+        if let last = lastFrames {
+            func pct(_ skipped: Int, _ total: Int) -> Double { total > 0 ? Double(max(skipped, 0)) / Double(total) * 100 : 0 }
+            health.renderLagPercent = pct(now.renderSkipped - last.renderSkipped, now.render - last.render)
+            health.encoderLagPercent = pct(now.outputSkipped - last.outputSkipped, now.output - last.output)
+        }
+        lastFrames = now
+    }
+
+    // MARK: - Instant replay
+
+    /// Saves the replay buffer; OBS then reports the file and the replay plays.
+    public func instantReplay() {
+        if replayPlaying {
+            endReplay()
+            return
+        }
+        guard replayAvailable else {
+            show("Turn on the replay buffer in OBS: Settings → Output → Replay Buffer", isError: true)
+            return
+        }
+        run {
+            if !self.replayBufferActive {
+                try await self.obs.request("StartReplayBuffer")
+                self.replayBufferActive = true
+                self.show("Replay buffer started. Replays work in a few seconds.")
+                return
+            }
+            try await self.obs.request("SaveReplayBuffer")
+            self.show("Saving replay…")
+        }
+    }
+
+    private func playReplay(_ path: String) {
+        guard scenesAll.contains(settings.replayScene) else {
+            show("No \"\(settings.replayScene)\" scene in OBS to play replays in", isError: true)
+            return
+        }
+        run {
+            try await self.obs.request(
+                "SetInputSettings",
+                [
+                    "inputName": .string(self.settings.replaySource),
+                    "inputSettings": ["local_file": .string(path), "is_local_file": true, "restart_on_activate": true],
+                ])
+            if self.programScene != self.settings.replayScene { self.sceneBeforeReplay = self.programScene }
+            try await self.obs.request("SetCurrentProgramScene", ["sceneName": .string(self.settings.replayScene)])
+            try? await self.obs.request(
+                "TriggerMediaInputAction",
+                [
+                    "inputName": .string(self.settings.replaySource),
+                    "mediaAction": "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART",
+                ])
+            self.replayPlaying = true
+        }
+    }
+
+    /// Goes back to the scene that was live before the replay.
+    public func endReplay() {
+        replayPlaying = false
+        guard programScene == settings.replayScene, let back = sceneBeforeReplay else { return }
+        sceneBeforeReplay = nil
+        run { try await self.obs.request("SetCurrentProgramScene", ["sceneName": .string(back)]) }
     }
 
     // MARK: - Events
@@ -313,6 +428,11 @@ public final class DeckStore {
         switch event.type {
         case "CurrentProgramSceneChanged":
             programScene = d["sceneName"]?.string
+            // Switched away from the replay by hand: it's over.
+            if replayPlaying, programScene != settings.replayScene {
+                replayPlaying = false
+                sceneBeforeReplay = nil
+            }
             if let scene = programScene { onProgramSceneChanged?(scene) }
             updateAvatar()
         case "SceneListChanged":
@@ -346,8 +466,23 @@ public final class DeckStore {
             updateAvatar()
         case "StreamStateChanged":
             let active = d["outputActive"]?.bool ?? false
+            let state = d["outputState"]?.string ?? ""
             if active != stream.active { onStreamStateChanged?(active) }
             stream.active = active
+            if settings.replayWithStream, replayAvailable {
+                if state == "OBS_WEBSOCKET_OUTPUT_STARTED", !replayBufferActive {
+                    run { try await self.obs.request("StartReplayBuffer") }
+                } else if state == "OBS_WEBSOCKET_OUTPUT_STOPPED", replayBufferActive {
+                    run { try await self.obs.request("StopReplayBuffer") }
+                }
+            }
+        case "ReplayBufferStateChanged":
+            replayAvailable = true
+            replayBufferActive = d["outputActive"]?.bool ?? false
+        case "ReplayBufferSaved":
+            if let path = d["savedReplayPath"]?.string { playReplay(path) }
+        case "MediaInputPlaybackEnded":
+            if d["inputName"]?.string == settings.replaySource, replayPlaying { endReplay() }
         case "RecordStateChanged":
             record.active = d["outputActive"]?.bool ?? false
         case "SceneItemEnableStateChanged":
@@ -640,6 +775,7 @@ public final class DeckStore {
         case .twitchMarker, .twitchPreset: onTwitchHotkey?(action)
         case .cycleCamera: cycleCamera()
         case .mood(let mood): setMood(mood)
+        case .instantReplay: instantReplay()
         }
     }
 
@@ -842,6 +978,7 @@ public final class DeckStore {
         case .twitchMarker: return "Twitch: stream marker"
         case .cycleCamera: return "Camera / avatar / off"
         case .mood(let mood): return "Avatar mood: \(mood.name)"
+        case .instantReplay: return "Instant replay"
         case .twitchPreset(let i):
             return twitchPresetNames.indices.contains(i) ? "Twitch preset: \(twitchPresetNames[i])" : "Twitch preset \(i + 1)"
         }

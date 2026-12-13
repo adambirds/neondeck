@@ -46,6 +46,7 @@ OBS over obs-websocket v5 and sits on a spare monitor.
 | ⌃⌥⌘F | Toggle auto-follow |
 | ⌃⌥⌘B | Toggle background removal |
 | ⌃⌥⌘K | Twitch stream marker |
+| ⌃⌥⌘R | Instant replay |
 | ⌃⌥⌘C | Camera → avatar → off |
 | ⌃⌥⌘H / O / A / S | Avatar mood: happy / shocked / angry / smug |
 | (unset) | Apply a Twitch preset (set one per preset in Settings) |
@@ -217,6 +218,19 @@ first).
 Hype trains and creator goals arrive live through EventSub. The deck shows
 the hype train above chat, and the overlays get a hype banner
 (`{"type":"hype"}`) and goal bars in the chat panels (`{"type":"goals"}`).
+
+## Stream health and instant replay
+
+The **Stream health** row on the deck shows upload bitrate with a
+two-minute graph, dropped frames (network), congestion, render lag (OBS
+couldn't draw frames in time), encoder lag, CPU and FPS. When something
+looks wrong a **STREAM HEALTH** chip lights up in the header, yellow or red.
+
+**Instant replay** (⌃⌥⌘R) saves OBS's replay buffer, plays it in the
+`Instant Replay` scene (a `Replay` media source under `replay.html`'s
+frame), then switches back when it finishes. Press it again to end early.
+NeonDeck starts the replay buffer when the stream starts and stops it after.
+Turn the buffer on once in OBS: Settings → Output → Replay Buffer.
 
 ## Streams, credits and history
 

@@ -540,6 +540,17 @@ struct SourcesSettingsView: View {
             } header: {
                 Text("Sources")
             }
+            Section {
+                TextField("Replay scene", text: $draft.replayScene)
+                TextField("Replay media source", text: $draft.replaySource)
+                Toggle("Run the replay buffer while live", isOn: $draft.replayWithStream)
+            } header: {
+                Text("Instant replay")
+            } footer: {
+                Text("Instant replay saves OBS's replay buffer, plays it in the replay scene, then goes back. Turn the replay buffer on in OBS: Settings → Output → Replay Buffer.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             HStack {
                 Spacer()
                 Button("Revert") { draft = store.settings }
@@ -555,6 +566,9 @@ struct SourcesSettingsView: View {
                     s.desktopSource = draft.desktopSource
                     s.avatarSource = draft.avatarSource
                     s.cameraBackgroundSource = draft.cameraBackgroundSource
+                    s.replayScene = draft.replayScene
+                    s.replaySource = draft.replaySource
+                    s.replayWithStream = draft.replayWithStream
                     store.updateSettings(s)
                 }
                 .keyboardShortcut(.defaultAction)

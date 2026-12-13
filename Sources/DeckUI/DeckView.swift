@@ -104,6 +104,7 @@ public struct DeckView: View {
                     audioSection
                     broadcastSection
                 }
+                HealthSection(stream: store.stream, health: store.health)
             }
             .padding(.bottom, 8)
         }
@@ -131,8 +132,10 @@ public struct DeckView: View {
             if store.record.active {
                 StatusChip(text: "REC \(store.record.timecode)", color: Neon.magenta, pulsing: true)
             }
-            if store.stream.active && store.stream.droppedPercent >= 1 {
-                StatusChip(text: String(format: "DROPPED %.1f%%", store.stream.droppedPercent), color: Neon.yellow)
+            switch store.health.level(stream: store.stream) {
+            case .bad: StatusChip(text: "STREAM HEALTH", color: Neon.red, pulsing: true)
+            case .warning: StatusChip(text: "STREAM HEALTH", color: Neon.yellow)
+            case .good: EmptyView()
             }
             if let twitch, twitch.user != nil {
                 if let viewers = twitch.viewers {
@@ -375,10 +378,22 @@ public struct DeckView: View {
                 subtitle: store.record.active ? "Recording \(store.record.timecode)" : "Hold to start recording",
                 symbol: "record.circle", accent: Neon.magenta, active: store.record.active
             ) { store.setRecording(!store.record.active) }
-            NeonTile(
-                title: "Panic", icon: .symbol("exclamationmark.octagon.fill"), accent: Neon.yellow,
-                hint: hint(.panic), height: 64, action: store.panic)
-            .help("Cut to BRB and mute the mic")
+            HStack(spacing: 12) {
+                NeonTile(
+                    title: store.replayPlaying ? "End replay" : "Instant replay",
+                    icon: .symbol(store.replayPlaying ? "stop.fill" : "gobackward"), accent: Neon.cyan,
+                    active: store.replayPlaying, hint: hint(.instantReplay), height: 64, action: store.instantReplay
+                ) {
+                    Text(!store.replayAvailable ? "OFF IN OBS" : store.replayBufferActive ? "BUFFER ON" : "BUFFER IDLE")
+                        .font(Neon.mono(9, weight: .bold))
+                        .foregroundStyle(store.replayPlaying ? Color.black.opacity(0.7) : Neon.dim)
+                }
+                .help("Play the last moments of the stream, then go back")
+                NeonTile(
+                    title: "Panic", icon: .symbol("exclamationmark.octagon.fill"), accent: Neon.yellow,
+                    hint: hint(.panic), height: 64, action: store.panic)
+                .help("Cut to BRB and mute the mic")
+            }
         }
         .frame(maxWidth: .infinity)
     }
