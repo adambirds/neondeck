@@ -92,7 +92,7 @@ import TwitchKit
 @Suite struct HotkeyTests {
     @Test func defaultsCoverScenesAppsAndControls() {
         let d = HotkeyBinding.defaults(sceneCount: 6, appCount: 3)
-        #expect(d.count == 6 + 3 + 11)
+        #expect(d.count == 6 + 3 + 12)
         #expect(Set(d.compactMap(\.combo)).count == d.count)  // no clashes
         #expect(d.first { $0.action == .toggleBackgroundRemoval }?.combo?.displayString == "⌃⌥⌘B")
         #expect(d.first?.combo?.displayString == "⌃⌥⌘1")
@@ -108,7 +108,7 @@ import TwitchKit
         #expect(merged.first { $0.action == .panic }?.combo == custom)
         #expect(merged.first { $0.action == .scene(0) }?.combo == nil)  // user cleared it
         #expect(merged.first { $0.action == .scene(1) }?.combo?.displayString == "⌃⌥⌘2")
-        #expect(merged.count == 2 + 1 + 11)
+        #expect(merged.count == 2 + 1 + 12)
     }
 
     @Test func mergeAddsBackgroundRemovalToOlderSavedHotkeys() {
@@ -360,5 +360,22 @@ import TwitchKit
         #expect(s.recapText.contains("Raids: R (20)"))
         #expect(AvatarMood.reaction(to: TwitchAlert(kind: .raid, user: "R")) == .shocked)
         #expect(AvatarMood.reaction(to: TwitchAlert(kind: .follow, user: "F")) == .happy)
+    }
+}
+
+@Suite struct HealthTests {
+    @Test func levelsFlagDropsAndLowBitrate() {
+        var h = StreamHealth()
+        h.bitrateKbps = 6000
+        var live = OutputStatus(active: true, timecode: "00:10:00", skippedFrames: 0, totalFrames: 1000)
+        #expect(h.level(stream: live) == .good)
+        live.skippedFrames = 20
+        #expect(h.level(stream: live) == .warning)
+        live.skippedFrames = 80
+        #expect(h.level(stream: live) == .bad)
+        live.skippedFrames = 0
+        h.bitrateKbps = 200
+        #expect(h.level(stream: live) == .bad)
+        #expect(h.level(stream: OutputStatus()) == .good)  // offline: bitrate doesn't matter
     }
 }

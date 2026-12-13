@@ -68,6 +68,12 @@ public struct DeckSettings: Codable, Sendable, Equatable {
     public var avatarSource = "Avatar"
     /// The neon background behind the webcam and avatar (cam-bg.html).
     public var cameraBackgroundSource = "OVL Cam BG"
+    /// The scene that plays instant replays (no deck prefix, so no tile).
+    public var replayScene = "Instant Replay"
+    /// The media source in it that plays the saved replay file.
+    public var replaySource = "Replay"
+    /// Run OBS's replay buffer whenever the stream is live.
+    public var replayWithStream = true
     /// Which avatar avatar.html draws.
     public var avatarStyle = "robot"
     /// Louder than this (dBFS) counts as talking, and this as shouting.
@@ -129,6 +135,9 @@ public struct DeckSettings: Codable, Sendable, Equatable {
         moodSeconds = try c.decodeIfPresent(Double.self, forKey: .moodSeconds) ?? d.moodSeconds
         avatarSleepsOnBRB = try c.decodeIfPresent(Bool.self, forKey: .avatarSleepsOnBRB) ?? d.avatarSleepsOnBRB
         avatarHappyOnFollow = try c.decodeIfPresent(Bool.self, forKey: .avatarHappyOnFollow) ?? d.avatarHappyOnFollow
+        replayScene = try c.decodeIfPresent(String.self, forKey: .replayScene) ?? d.replayScene
+        replaySource = try c.decodeIfPresent(String.self, forKey: .replaySource) ?? d.replaySource
+        replayWithStream = try c.decodeIfPresent(Bool.self, forKey: .replayWithStream) ?? d.replayWithStream
     }
 }
 
@@ -166,6 +175,41 @@ public struct OverlayState: Codable, Sendable, Equatable {
     }
 }
 
+/// How the stream is doing: bitrate, drops and how hard the Mac is working.
+public struct StreamHealth: Sendable, Equatable {
+    /// Upload bitrate in kbps, from the bytes sent since the last poll.
+    public var bitrateKbps = 0.0
+    /// The last two minutes of bitrate, oldest first.
+    public var bitrateHistory: [Double] = []
+    public var cpuPercent = 0.0
+    public var memoryMB = 0.0
+    public var fps = 0.0
+    /// Average time to render a frame, in milliseconds.
+    public var renderMs = 0.0
+    /// Frames OBS couldn't render in time (GPU or scene too heavy), since the last poll.
+    public var renderLagPercent = 0.0
+    /// Frames the encoder skipped (encoder overloaded), since the last poll.
+    public var encoderLagPercent = 0.0
+    public var diskGB = 0.0
+
+    public init() {}
+
+    public static let historyLength = 120
+
+    public enum Level: Sendable { case good, warning, bad }
+
+    /// Worst of the checks, for the header chip.
+    public func level(stream: OutputStatus) -> Level {
+        if stream.active && (stream.droppedPercent >= 5 || stream.congestion >= 0.5 || bitrateKbps < 500) { return .bad }
+        if stream.droppedPercent >= 1 || stream.congestion >= 0.2 || renderLagPercent >= 2 || encoderLagPercent >= 2
+            || cpuPercent >= 85
+        {
+            return .warning
+        }
+        return .good
+    }
+}
+
 /// Status of the stream or recording output.
 public struct OutputStatus: Sendable, Equatable {
     public var active = false
@@ -173,10 +217,15 @@ public struct OutputStatus: Sendable, Equatable {
     public var skippedFrames = 0
     public var totalFrames = 0
     public var congestion = 0.0
+    public var bytes = 0
 
     public init() {}
 
-    public init(active: Bool, timecode: String, skippedFrames: Int = 0, totalFrames: Int = 0, congestion: Double = 0) {
+    public init(
+        active: Bool, timecode: String, skippedFrames: Int = 0, totalFrames: Int = 0, congestion: Double = 0,
+        bytes: Int = 0
+    ) {
+        self.bytes = bytes
         self.active = active
         self.timecode = timecode
         self.skippedFrames = skippedFrames
