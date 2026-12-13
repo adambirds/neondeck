@@ -60,6 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { AppModel.shared?.twitch.sessions.flush() }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
@@ -67,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 @Observable
 final class AppModel {
+    /// For the app delegate, to save the stream session on quit.
+    @ObservationIgnored static weak var shared: AppModel?
     let store = DeckStore()
     let twitch = TwitchStore()
     @ObservationIgnored let windows = WindowFinder()
@@ -99,10 +105,12 @@ final class AppModel {
         twitch.deck = store
         twitch.playSound = { name in NSSound(named: NSSound.Name(name))?.play() }
         store.onProgramSceneChanged = { [weak self] scene in self?.twitch.programSceneChanged(scene) }
+        store.onStreamStateChanged = { [weak self] active in self?.twitch.streamStateChanged(active) }
         store.onTwitchHotkey = { [weak self] action in self?.twitch.runHotkey(action) }
         twitch.start()
 
         store.start()
+        AppModel.shared = self
     }
 
     func registerHotkeys(_ bindings: [HotkeyBinding]) {

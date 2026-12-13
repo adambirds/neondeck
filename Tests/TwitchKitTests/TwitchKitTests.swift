@@ -110,10 +110,16 @@ private func body(_ request: URLRequest) -> String {
     }
 
     @Test func offlineChannelHasNoViewerCount() async throws {
-        let fake = FakeTransport([(200, #"{"data":[]}"#), (200, #"{"data":[{"viewer_count":17}]}"#)])
+        let fake = FakeTransport([
+            (200, #"{"data":[]}"#),
+            (200, #"{"data":[{"id":"s9","viewer_count":17,"started_at":"2026-12-12T20:00:00Z"}]}"#),
+        ])
         let client = TwitchClient(clientID: "cid", tokens: TwitchTokens(access: "a", refresh: "r"), transport: fake)
-        #expect(try await client.viewerCount("42") == nil)
-        #expect(try await client.viewerCount("42") == 17)
+        #expect(try await client.liveStream("42") == nil)
+        let live = try await client.liveStream("42")
+        #expect(live?.id == "s9")
+        #expect(live?.viewers == 17)
+        #expect(live?.startedAt == ISO8601DateFormatter().date(from: "2026-12-12T20:00:00Z"))
     }
 
     @Test func unknownRaidTargetIsReported() async {

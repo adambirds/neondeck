@@ -20,6 +20,7 @@ public final class OverlayServer: OverlayPublishing {
     private var clients: [ObjectIdentifier: NWConnection] = [:]
     private var latest: Data?
     private var latestAvatar: Data?
+    private var latestCredits: Data?
 
     public init(port: UInt16 = OverlayServer.defaultPort) {
         self.port = port
@@ -69,6 +70,13 @@ public final class OverlayServer: OverlayPublishing {
         for c in clients.values { send(data, to: c) }
     }
 
+    /// The Ending scene's credits; replayed to pages that connect later.
+    public func publishCredits(_ credits: StreamCredits) {
+        guard let data = try? JSONEncoder().encode(OverlayMessage(type: "credits", data: credits)) else { return }
+        latestCredits = data
+        for c in clients.values { send(data, to: c) }
+    }
+
     private func accept(_ connection: NWConnection) {
         let key = ObjectIdentifier(connection)
         clients[key] = connection
@@ -80,6 +88,7 @@ public final class OverlayServer: OverlayPublishing {
                 case .ready:
                     if let latest = self.latest { self.send(latest, to: connection) }
                     if let avatar = self.latestAvatar { self.send(avatar, to: connection) }
+                    if let credits = self.latestCredits { self.send(credits, to: connection) }
                 case .failed, .cancelled:
                     self.clients.removeValue(forKey: key)
                     self.updateCount()

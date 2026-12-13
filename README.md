@@ -205,6 +205,23 @@ Once signed in, NeonDeck connects to Twitch EventSub and gets:
   link. The Chat tab has test buttons for each one. With the avatar showing,
   it also looks happy.
 
+## Streams, credits and history
+
+NeonDeck keeps a record of each stream: new followers, subs, gifted subs,
+bits, raids, who chatted and how much, peak and average viewers, clips and
+markers. It starts when OBS goes live (or Twitch reports the channel live)
+and ends after Twitch has reported it offline twice in a row. It is saved
+to `~/Library/Application Support/NeonDeck/Streams` as it goes, so
+restarting NeonDeck mid-stream carries on with the same stream.
+
+- The Ending scene's **rolling credits** come from it (`{"type":"credits"}`).
+- When a stream ends, NeonDeck shows a **recap**, with a button to copy it
+  for Discord.
+- The **History** tab lists past streams with their recaps.
+
+With the avatar showing, alerts set its mood (raids and big gifts or cheers
+shock it, the rest make it happy), and the avatar page shouts and bursts.
+
 Chat and alerts need more Twitch permissions than earlier versions asked
 for. If you signed in before, NeonDeck asks you to sign in again.
 

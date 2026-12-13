@@ -115,7 +115,11 @@ public final class TwitchStore {
     @ObservationIgnored private var lastSound = Date.distantPast
     public static let feedLimit = 300
 
-    @ObservationIgnored public weak var deck: DeckStore?
+    @ObservationIgnored public weak var deck: DeckStore? {
+        didSet { publishCredits() }
+    }
+    /// This stream and past ones, for credits, the recap and history.
+    public let sessions: StreamSessionStore
     @ObservationIgnored private let client: TwitchClient
     @ObservationIgnored private let persistence: DeckPersistence
     @ObservationIgnored private let tokenItem = KeychainItem(service: "NeonDeck.Twitch", account: "tokens")
@@ -123,14 +127,33 @@ public final class TwitchStore {
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var lastValidated = Date.distantPast
 
-    public init(persistence: DeckPersistence = DeckPersistence(), transport: HTTPTransport = URLSessionTransport()) {
+    public init(
+        persistence: DeckPersistence = DeckPersistence(), transport: HTTPTransport = URLSessionTransport(),
+        sessions: StreamSessionStore = StreamSessionStore()
+    ) {
         self.persistence = persistence
+        self.sessions = sessions
         let settings = persistence.load(TwitchSettings.self, key: DeckPersistence.Key.twitch) ?? TwitchSettings()
         self.settings = settings
         let tokens = tokenItem.read().flatMap { try? JSONDecoder().decode(TwitchTokens.self, from: $0) }
         client = TwitchClient(clientID: settings.clientID, tokens: tokens, transport: transport)
         client.onTokensChanged = { [tokenItem] tokens in
             tokenItem.write(tokens.flatMap { try? JSONEncoder().encode($0) })
+        }
+        sessions.onCreditsChanged = { [weak self] credits in self?.deck?.overlayPublisher?.publishCredits(credits) }
+    }
+
+    /// Sends the current stream's credits (after a restart, or when the overlay link comes up).
+    public func publishCredits() {
+        if let credits = sessions.current?.credits { deck?.overlayPublisher?.publishCredits(credits) }
+    }
+
+    /// OBS started or stopped streaming.
+    public func streamStateChanged(_ active: Bool) {
+        if active {
+            sessions.obsStreamStarted()
+        } else {
+            sessions.obsStreamStopped(twitchConnected: user != nil)
         }
     }
 
@@ -242,8 +265,10 @@ public final class TwitchStore {
     public func refreshStats() async {
         guard let user else { return }
         do {
-            viewers = try await client.viewerCount(user.id)
+            let live = try await client.liveStream(user.id)
+            viewers = live?.viewers
             let count = try await client.followerCount(user.id)
+            sessions.twitchPolled(live: live, followers: count, channel: channel)
             if chatState != .connected, let before = followers, count > before, let deck,
                 deck.settings.avatarHappyOnFollow
             {
@@ -359,6 +384,7 @@ public final class TwitchStore {
     public func marker(description: String = "") {
         run("marker") { user in
             try await self.client.createMarker(user.id, description: description)
+            self.sessions.recordMarker()
             self.report("Stream marker added")
         }
     }
@@ -366,6 +392,7 @@ public final class TwitchStore {
     public func clip() {
         run("clip") { user in
             self.lastClipURL = try await self.client.createClip(user.id)
+            if let url = self.lastClipURL { self.sessions.recordClip(url) }
             self.report("Clip made. Open it from the Twitch tab.")
         }
     }
@@ -446,12 +473,14 @@ public final class TwitchStore {
         switch event {
         case .chat(let message):
             append(.message(message))
+            if message.userID != user?.id { sessions.recordChat(from: message.displayName) }
             if settings.chatSound, message.userID != user?.id, Date().timeIntervalSince(lastSound) > 1 {
                 lastSound = Date()
                 playSound?(settings.chatSoundName)
             }
         case .alert(let alert):
             append(.alert(alert, test: false))
+            sessions.record(alert)
             showAlert(alert)
         case .messageDeleted(let id):
             feed.removeAll { $0.id == id }
@@ -462,7 +491,7 @@ public final class TwitchStore {
 
     private func showAlert(_ alert: TwitchAlert) {
         if settings.alertsOnStream { deck?.overlayPublisher?.publishAlert(alert) }
-        if let deck, deck.settings.avatarHappyOnFollow { deck.setMood(.happy, toggle: false) }
+        if let deck, deck.settings.avatarHappyOnFollow { deck.setMood(.reaction(to: alert), toggle: false) }
     }
 
     /// Plays a made-up alert on the overlay, to check how it looks.

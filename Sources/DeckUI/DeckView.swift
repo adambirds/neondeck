@@ -19,8 +19,9 @@ public struct DeckView: View {
         case chat = "Chat"
         case overlay = "Overlay text"
         case twitch = "Twitch"
+        case history = "History"
 
-        var needsTwitch: Bool { self == .chat || self == .twitch }
+        var needsTwitch: Bool { self == .chat || self == .twitch || self == .history }
     }
 
     /// Signed in to Twitch, so chat can show.
@@ -53,6 +54,8 @@ public struct DeckView: View {
                     } else {
                         TwitchView(twitch: twitch, deck: store, hint: hint)
                     }
+                } else if tab == .history, let twitch {
+                    HistoryView(sessions: twitch.sessions)
                 } else if tab == .deck {
                     HStack(alignment: .top, spacing: 20) {
                         deckGrid
@@ -80,6 +83,12 @@ public struct DeckView: View {
             }
         }
         .animation(.spring(duration: 0.3), value: store.notice)
+        .sheet(
+            item: Binding(
+                get: { twitch?.sessions.justEnded }, set: { if $0 == nil { twitch?.sessions.justEnded = nil } })
+        ) { session in
+            RecapSheet(session: session) { twitch?.sessions.justEnded = nil }
+        }
         .preferredColorScheme(.dark)
     }
 
@@ -149,7 +158,7 @@ public struct DeckView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: twitch == nil ? 220 : 380)
+            .frame(width: twitch == nil ? 220 : 460)
         }
     }
 

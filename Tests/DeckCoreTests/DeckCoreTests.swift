@@ -303,3 +303,62 @@ import TwitchKit
         #expect(json.contains(#""amount":3"#))
     }
 }
+
+@MainActor
+@Suite struct StreamSessionTests {
+    private func folder() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("sessions-\(UUID().uuidString)")
+    }
+
+    private let start = Date(timeIntervalSince1970: 1_000_000)
+
+    @Test func sessionSurvivesARestartAndEndsWhenOffline() {
+        let dir = folder()
+        let store = StreamSessionStore(folder: dir)
+        store.obsStreamStarted(now: start)
+        store.twitchPolled(live: LiveStream(id: "s1", startedAt: start, viewers: 5), followers: 100, channel: nil)
+        store.record(TwitchAlert(kind: .follow, user: "Fan"))
+        store.record(TwitchAlert(kind: .cheer, user: "Rich", amount: 100))
+        store.record(TwitchAlert(kind: .cheer, user: "Rich", amount: 50))
+        store.recordChat(from: "Fan")
+        store.flush()
+
+        // NeonDeck restarts mid-stream.
+        let again = StreamSessionStore(folder: dir)
+        #expect(again.current?.twitchStreamID == "s1")
+        #expect(again.current?.newFollowers == ["Fan"])
+        again.twitchPolled(live: LiveStream(id: "s1", startedAt: start, viewers: 9), followers: 101, channel: nil)
+        #expect(again.current?.peakViewers == 9)
+        #expect(again.current?.cheerers.first?.bits == 150)
+
+        again.twitchPolled(live: nil, followers: 101, channel: nil)
+        #expect(again.current != nil)  // one offline poll can be a blip
+        again.twitchPolled(live: nil, followers: 101, channel: nil)
+        #expect(again.current == nil)
+        #expect(again.justEnded?.id == again.history.first?.id)
+        #expect(StreamSessionStore(folder: dir).history.count == 1)
+    }
+
+    @Test func aNewTwitchStreamEndsTheOldSession() {
+        let store = StreamSessionStore(folder: folder())
+        store.twitchPolled(live: LiveStream(id: "a", startedAt: start, viewers: 1), followers: nil, channel: nil)
+        store.twitchPolled(live: LiveStream(id: "b", startedAt: start + 9000, viewers: 1), followers: nil, channel: nil)
+        #expect(store.current?.twitchStreamID == "b")
+        #expect(store.history.map(\.twitchStreamID) == ["a"])
+    }
+
+    @Test func creditsAndRecapListEveryone() {
+        var s = StreamSession(startedAt: start, title: "Coding night")
+        s.alerts = [
+            TwitchAlert(kind: .follow, user: "A"), TwitchAlert(kind: .follow, user: "a"),
+            TwitchAlert(kind: .giftSub, user: "G", amount: 5), TwitchAlert(kind: .raid, user: "R", amount: 20),
+        ]
+        s.chatMessages = ["X": 3, "Y": 7]
+        #expect(s.credits.followers == ["A"])
+        #expect(s.credits.gifters == ["G × 5"])
+        #expect(s.credits.chatters == ["Y", "X"])
+        #expect(s.recapText.contains("Raids: R (20)"))
+        #expect(AvatarMood.reaction(to: TwitchAlert(kind: .raid, user: "R")) == .shocked)
+        #expect(AvatarMood.reaction(to: TwitchAlert(kind: .follow, user: "F")) == .happy)
+    }
+}

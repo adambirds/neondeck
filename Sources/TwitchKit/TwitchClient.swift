@@ -241,9 +241,13 @@ public final class TwitchClient {
         }
     }
 
-    /// Viewers right now, or nil when the channel is offline.
-    public func viewerCount(_ userID: String) async throws -> Int? {
-        try await helix("GET", "/streams", query: [("user_id", userID)])["data"]?[0]?["viewer_count"]?.int
+    /// The live stream, or nil when the channel is offline.
+    public func liveStream(_ userID: String) async throws -> LiveStream? {
+        guard let d = try await helix("GET", "/streams", query: [("user_id", userID)])["data"]?[0],
+            let id = d["id"]?.string
+        else { return nil }
+        let started = d["started_at"]?.string.flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()
+        return LiveStream(id: id, startedAt: started, viewers: d["viewer_count"]?.int ?? 0)
     }
 
     public func followerCount(_ broadcasterID: String) async throws -> Int {

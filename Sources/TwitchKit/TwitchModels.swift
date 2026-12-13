@@ -193,6 +193,11 @@ public enum TwitchScopes {
         "moderator:read:chatters",
         "channel:read:subscriptions",  // alerts
         "bits:read",
+        "moderator:manage:chat_messages",  // mod tools
+        "moderator:manage:banned_users",
+        "channel:read:hype_train",
+        "channel:read:redemptions",  // channel points (later)
+        "channel:manage:redemptions",
     ]
 }
 
@@ -311,5 +316,18 @@ public struct Chatter: Sendable, Hashable, Identifiable {
         self.id = id
         self.login = login
         self.displayName = displayName
+    }
+}
+
+/// The channel's live stream, from Helix /streams.
+public struct LiveStream: Sendable, Equatable {
+    public var id: String
+    public var startedAt: Date
+    public var viewers: Int
+
+    public init(id: String, startedAt: Date, viewers: Int) {
+        self.id = id
+        self.startedAt = startedAt
+        self.viewers = viewers
     }
 }
