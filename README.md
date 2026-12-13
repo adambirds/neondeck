@@ -205,6 +205,19 @@ Once signed in, NeonDeck connects to Twitch EventSub and gets:
   link. The Chat tab has test buttons for each one. With the avatar showing,
   it also looks happy.
 
+### Mod tools and highlights
+
+Right-click a chat message to **highlight it on stream** (a card in the
+lower left for 20 seconds, or until you hide it), shout the chatter out,
+copy it, delete it, time them out (1 minute to 1 day) or ban them (asks
+first).
+
+### Hype train and goals
+
+Hype trains and creator goals arrive live through EventSub. The deck shows
+the hype train above chat, and the overlays get a hype banner
+(`{"type":"hype"}`) and goal bars in the chat panels (`{"type":"goals"}`).
+
 ## Streams, credits and history
 
 NeonDeck keeps a record of each stream: new followers, subs, gifted subs,

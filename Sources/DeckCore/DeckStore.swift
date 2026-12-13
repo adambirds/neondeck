@@ -21,11 +21,19 @@ public protocol OverlayPublishing: AnyObject {
     func publishAlert(_ alert: TwitchAlert)
     /// The Ending scene's rolling credits for this stream.
     func publishCredits(_ credits: StreamCredits)
+    /// Creator goals for the goal bars.
+    func publishGoals(_ goals: [TwitchGoal])
+    func publishHype(_ hype: HypeTrain)
+    /// A chat message to show big on stream (or none).
+    func publishHighlight(_ highlight: OverlayHighlight)
 }
 
 extension OverlayPublishing {
     public func publishAlert(_ alert: TwitchAlert) {}
     public func publishCredits(_ credits: StreamCredits) {}
+    public func publishGoals(_ goals: [TwitchGoal]) {}
+    public func publishHype(_ hype: HypeTrain) {}
+    public func publishHighlight(_ highlight: OverlayHighlight) {}
 }
 
 public enum DeckError: Error, LocalizedError, Equatable {

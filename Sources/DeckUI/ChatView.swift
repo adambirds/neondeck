@@ -8,6 +8,7 @@ struct ChatFeedView: View {
     var compact = false
 
     @State private var draft = ""
+    @State private var banTarget: ChatMessage?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -37,6 +38,17 @@ struct ChatFeedView: View {
             .background(ChamferShape(cut: 10).fill(Color.black.opacity(0.35)))
             .overlay(ChamferShape(cut: 10).stroke(Neon.violet.opacity(0.35), lineWidth: 1))
 
+            if let m = twitch.highlighted {
+                HStack(spacing: 8) {
+                    Image(systemName: "rectangle.inset.filled.and.person.filled").foregroundStyle(Neon.yellow)
+                    Text("ON STREAM: \(m.displayName): \(m.text)").font(Neon.body(12, weight: .bold)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("Hide") { twitch.clearHighlight() }.controlSize(.small)
+                }
+                .padding(8)
+                .background(ChamferShape(cut: 6).fill(Neon.yellow.opacity(0.12)))
+                .overlay(ChamferShape(cut: 6).stroke(Neon.yellow.opacity(0.6), lineWidth: 1))
+            }
             HStack(spacing: 8) {
                 TextField("Send a message", text: $draft)
                     .textFieldStyle(.roundedBorder)
@@ -48,6 +60,14 @@ struct ChatFeedView: View {
                     .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || twitch.busy.contains("chat"))
                     .help("Send to chat as yourself")
             }
+        }
+        .confirmationDialog(
+            "Ban \(banTarget?.displayName ?? "")?", isPresented: Binding(get: { banTarget != nil }, set: { if !$0 { banTarget = nil } }),
+            presenting: banTarget
+        ) { m in
+            Button("Ban", role: .destructive) { twitch.timeout(m, seconds: nil) }
+        } message: { _ in
+            Text("They can't chat until you unban them on Twitch.")
         }
     }
 
@@ -67,9 +87,42 @@ struct ChatFeedView: View {
     @ViewBuilder
     private func row(_ item: ChatFeedItem) -> some View {
         switch item {
-        case .message(let m): ChatLine(message: m, size: compact ? 12 : 13)
+        case .message(let m):
+            ChatLine(message: m, size: compact ? 12 : 13)
+                .padding(.vertical, 1)
+                .background(twitch.highlighted?.id == m.id ? Neon.yellow.opacity(0.15) : .clear)
+                .contentShape(Rectangle())
+                .contextMenu { modMenu(m) }
         case .alert(let a, let test): AlertLine(alert: a, test: test, size: compact ? 12 : 13)
         }
+    }
+
+    /// Right-click a message: highlight it on stream, or moderate.
+    @ViewBuilder
+    private func modMenu(_ m: ChatMessage) -> some View {
+        Button("Highlight on stream") { twitch.highlight(m) }
+        Button("Shout out \(m.displayName)") { twitch.shoutout(m.login) }
+        Button("Copy message") { copy(m.text) }
+        if m.userID != twitch.user?.id {
+            Divider()
+            Button("Delete message") { twitch.deleteMessage(m) }
+            Menu("Time out \(m.displayName)") {
+                Button("1 minute") { twitch.timeout(m, seconds: 60) }
+                Button("10 minutes") { twitch.timeout(m, seconds: 600) }
+                Button("1 hour") { twitch.timeout(m, seconds: 3600) }
+                Button("1 day") { twitch.timeout(m, seconds: 86400) }
+            }
+            Button("Ban \(m.displayName)…", role: .destructive) { banTarget = m }
+        }
+    }
+
+    private func copy(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
     }
 }
 
@@ -248,6 +301,7 @@ struct ChatSidebar: View {
                 title: "CHAT", accent: Neon.violet,
                 trailing: AnyView(chatStatus))
             if twitch.needsReauth { ReauthBanner(twitch: twitch, onSignIn: onSignIn) }
+            if twitch.hypeTrain.active { HypeBar(train: twitch.hypeTrain) }
             ChatFeedView(twitch: twitch, compact: true)
                 .frame(maxHeight: .infinity)
             ChattersView(twitch: twitch)
@@ -283,6 +337,7 @@ struct ChatTabView: View {
                             .font(Neon.mono(11, weight: .bold))
                             .foregroundStyle(Neon.dim)))
                 if twitch.needsReauth { ReauthBanner(twitch: twitch, onSignIn: onSignIn) }
+                if twitch.hypeTrain.active { HypeBar(train: twitch.hypeTrain) }
                 ChatFeedView(twitch: twitch)
             }
             VStack(alignment: .leading, spacing: 18) {
@@ -358,5 +413,34 @@ struct FlowLayout: Layout {
             rows[rows.count - 1].height = max(rows[rows.count - 1].height, size.height)
         }
         return rows
+    }
+}
+
+/// A running hype train: level and progress to the next one.
+struct HypeBar: View {
+    let train: HypeTrain
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("HYPE TRAIN · LEVEL \(train.level)").font(Neon.mono(11, weight: .heavy)).foregroundStyle(Neon.magenta)
+                Spacer()
+                if let end = train.expiresAt {
+                    Text(end, style: .timer).font(Neon.mono(11, weight: .bold)).foregroundStyle(Neon.dim)
+                }
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Neon.magenta.opacity(0.15))
+                    Capsule().fill(LinearGradient(colors: [Neon.magenta, Neon.yellow], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: g.size.width * (train.goal > 0 ? min(Double(train.progress) / Double(train.goal), 1) : 0))
+                        .shadow(color: Neon.magenta, radius: 6)
+                }
+            }
+            .frame(height: 8)
+        }
+        .padding(10)
+        .background(ChamferShape(cut: 8).fill(Neon.magenta.opacity(0.1)))
+        .overlay(ChamferShape(cut: 8).stroke(Neon.magenta.opacity(0.6), lineWidth: 1))
     }
 }
