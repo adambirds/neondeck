@@ -1,4 +1,5 @@
 import Foundation
+import TwitchKit
 
 /// What shows in the webcam's spot in every scene.
 public enum CameraMode: String, Codable, Sendable, CaseIterable {
@@ -16,6 +17,16 @@ public enum AvatarMood: String, Codable, Sendable, CaseIterable, Identifiable {
 
     public var id: String { rawValue }
     public var name: String { rawValue.capitalized }
+
+    /// How the avatar reacts to a Twitch alert: big moments shock it.
+    public static func reaction(to alert: TwitchAlert) -> AvatarMood {
+        switch alert.kind {
+        case .raid: return .shocked
+        case .giftSub: return alert.amount >= 5 ? .shocked : .happy
+        case .cheer: return alert.amount >= 500 ? .shocked : .happy
+        case .follow, .sub, .resub: return .happy
+        }
+    }
 }
 
 /// What the avatar overlay page shows, sent as {"type":"avatar","data":{...}}.

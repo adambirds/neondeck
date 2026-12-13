@@ -52,4 +52,13 @@ public enum DeckFormat {
         if n.contains("end") { return "flag.checkered" }
         return "rectangle.on.rectangle"
     }
+
+    /// "2h 14m", "45m" or "30s".
+    public static func duration(_ seconds: TimeInterval) -> String {
+        let total = Int(max(seconds, 0))
+        let h = total / 3600, m = (total % 3600) / 60
+        if h > 0 { return "\(h)h \(m)m" }
+        if m > 0 { return "\(m)m" }
+        return "\(total)s"
+    }
 }

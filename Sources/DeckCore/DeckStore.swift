@@ -19,10 +19,13 @@ public protocol OverlayPublishing: AnyObject {
     func publishAvatar(_ state: AvatarState)
     /// Shows a follow, sub, cheer or raid on the alerts overlay.
     func publishAlert(_ alert: TwitchAlert)
+    /// The Ending scene's rolling credits for this stream.
+    func publishCredits(_ credits: StreamCredits)
 }
 
 extension OverlayPublishing {
     public func publishAlert(_ alert: TwitchAlert) {}
+    public func publishCredits(_ credits: StreamCredits) {}
 }
 
 public enum DeckError: Error, LocalizedError, Equatable {
@@ -99,6 +102,8 @@ public final class DeckStore {
     @ObservationIgnored public var endpointResolver: (ConnectionSettings) -> OBSEndpoint = { settings in
         OBSEndpoint(host: settings.host, port: settings.port, password: PasswordStore.read() ?? "")
     }
+    /// Called when OBS starts (true) or stops (false) streaming.
+    @ObservationIgnored public var onStreamStateChanged: ((Bool) -> Void)?
     @ObservationIgnored public var onHotkeysChanged: (([HotkeyBinding]) -> Void)?
     /// Called when the live scene changes (Twitch presets can follow scenes).
     @ObservationIgnored public var onProgramSceneChanged: ((String) -> Void)?
@@ -332,7 +337,9 @@ public final class DeckStore {
             rawMicLevel = DeckFormat.meterMagnitudes(d["inputs"] ?? [])[settings.micInput] ?? 0
             updateAvatar()
         case "StreamStateChanged":
-            stream.active = d["outputActive"]?.bool ?? false
+            let active = d["outputActive"]?.bool ?? false
+            if active != stream.active { onStreamStateChanged?(active) }
+            stream.active = active
         case "RecordStateChanged":
             record.active = d["outputActive"]?.bool ?? false
         case "SceneItemEnableStateChanged":

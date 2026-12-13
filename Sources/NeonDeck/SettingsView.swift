@@ -267,7 +267,7 @@ struct AvatarSettingsView: View {
                     store.settings.moodSeconds == 0 ? "Moods stay until cleared" : "Moods last \(Int(store.settings.moodSeconds)) s",
                     value: binding(\.moodSeconds), in: 0...30, step: 1)
                 Toggle("Fall asleep on the BRB scene", isOn: binding(\.avatarSleepsOnBRB))
-                Toggle("Look happy on Twitch follows, subs, bits and raids", isOn: binding(\.avatarHappyOnFollow))
+                Toggle("React to Twitch follows, subs, bits and raids", isOn: binding(\.avatarHappyOnFollow))
             } header: {
                 Text("Moods")
             }
