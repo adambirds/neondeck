@@ -23,6 +23,8 @@ public final class OverlayServer: OverlayPublishing {
     private var latestCredits: Data?
     /// Other replayable messages, by type (goals, hype, highlight).
     private var latestByType: [String: Data] = [:]
+    /// Recent chat, sent to pages as they connect.
+    private var chatLog = OverlayChatLog()
 
     public init(port: UInt16 = OverlayServer.defaultPort) {
         self.port = port
@@ -82,6 +84,22 @@ public final class OverlayServer: OverlayPublishing {
     public func publishGoals(_ goals: [TwitchGoal]) { replayable("goals", goals) }
     public func publishHype(_ hype: HypeTrain) { replayable("hype", hype) }
     public func publishHighlight(_ highlight: OverlayHighlight) { replayable("highlight", highlight) }
+    public func publishChatLive(_ live: Bool) { replayable("chatLive", ChatLive(live: live)) }
+    public func publishAway(since: Date?) { replayable("away", Away(since: since)) }
+
+    public func publishChat(_ event: OverlayChatEvent) {
+        chatLog.apply(event)
+        let data: Data?
+        switch event {
+        case .message(let m): data = try? JSONEncoder().encode(OverlayMessage(type: "chat", data: m))
+        case .deleted(let id): data = try? JSONEncoder().encode(OverlayMessage(type: "chatDelete", data: ["id": id]))
+        case .userCleared(let userID):
+            data = try? JSONEncoder().encode(OverlayMessage(type: "chatClearUser", data: ["userID": userID]))
+        case .cleared: data = try? JSONEncoder().encode(OverlayMessage(type: "chatClear", data: [String: String]()))
+        }
+        guard let data else { return }
+        for c in clients.values { send(data, to: c) }
+    }
 
     /// Sends a message and keeps it for pages that connect later.
     private func replayable(_ type: String, _ payload: some Encodable) {
@@ -105,6 +123,11 @@ public final class OverlayServer: OverlayPublishing {
                     if let avatar = self.latestAvatar { self.send(avatar, to: connection) }
                     if let credits = self.latestCredits { self.send(credits, to: connection) }
                     for data in self.latestByType.values { self.send(data, to: connection) }
+                    if let history = try? JSONEncoder().encode(
+                        OverlayMessage(type: "chatHistory", data: self.chatLog.messages))
+                    {
+                        self.send(history, to: connection)
+                    }
                 case .failed, .cancelled:
                     self.clients.removeValue(forKey: key)
                     self.updateCount()
@@ -150,4 +173,9 @@ struct OverlayMessage<Payload: Encodable>: Encodable {
     let type: String
     let data: Payload
 }
+
+private struct ChatLive: Encodable { let live: Bool }
+
+/// When BRB went live; no "since" when it isn't live.
+private struct Away: Encodable { let since: Date? }
 #endif

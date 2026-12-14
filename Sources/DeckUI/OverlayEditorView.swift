@@ -45,6 +45,13 @@ struct OverlayEditorView: View {
                 Text(dirty ? "Unsaved changes" : "Overlays are up to date")
                     .font(Neon.mono(11))
                     .foregroundStyle(dirty ? Neon.yellow : Neon.dim)
+                Button {
+                    store.reloadOverlays()
+                } label: {
+                    Label("Reload overlays", systemImage: "arrow.clockwise")
+                }
+                .help("Reload every overlay in OBS. Chat and the BRB timer carry on.")
+                .disabled(!store.connection.isConnected)
                 Spacer()
                 Button("Revert") { draft = store.overlay }
                     .disabled(!dirty)

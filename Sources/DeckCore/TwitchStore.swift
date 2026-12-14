@@ -488,7 +488,11 @@ public final class TwitchStore {
     /// Starts chat and alerts with whatever the sign-in allows, even when
     /// it's missing newer scopes (the banner asks to sign in again).
     private func startEventSub(_ me: TwitchUser) {
-        eventSub.onStateChange = { [weak self] state in self?.chatState = state }
+        eventSub.onStateChange = { [weak self] state in
+            guard let self else { return }
+            chatState = state
+            deck?.overlayPublisher?.publishChatLive(chatOnOverlay)
+        }
         eventSub.onEvent = { [weak self] event in self?.received(event) }
         eventSub.onSession = { [weak self] sessionID in await self?.subscribe(sessionID, userID: me.id) }
         eventSub.disconnect()
@@ -514,6 +518,7 @@ public final class TwitchStore {
         switch event {
         case .chat(let message):
             append(.message(message))
+            publishChat(.message(OverlayChatMessage(message)))
             if message.userID != user?.id { sessions.recordChat(from: message.displayName) }
             if settings.chatSound, message.userID != user?.id, Date().timeIntervalSince(lastSound) > 1 {
                 lastSound = Date()
@@ -526,9 +531,15 @@ public final class TwitchStore {
         case .messageDeleted(let id):
             feed.removeAll { $0.id == id }
             if highlighted?.id == id { clearHighlight() }
+            publishChat(.deleted(id: id))
+        case .userMessagesCleared(let userID):
+            feed.removeAll { if case .message(let m) = $0 { return m.userID == userID } else { return false } }
+            if highlighted?.userID == userID { clearHighlight() }
+            publishChat(.userCleared(userID: userID))
         case .chatCleared:
             feed.removeAll { if case .message = $0 { return true } else { return false } }
             if highlighted != nil { clearHighlight() }
+            publishChat(.cleared)
         case .hypeTrain(let train):
             hypeTrain = train
             deck?.overlayPublisher?.publishHype(train)
@@ -618,8 +629,30 @@ public final class TwitchStore {
         }
     }
 
+    /// NeonDeck is receiving chat, so the overlays take it from here rather
+    /// than their own anonymous connection to Twitch.
+    public var chatOnOverlay: Bool { chatState == .connected && scopes.contains("user:read:chat") }
+
+    private func publishChat(_ event: OverlayChatEvent) {
+        deck?.overlayPublisher?.publishChat(event)
+    }
+
+    /// Categories that aren't games, so no game capture is expected.
+    static let nonGameCategories: Set<String> = [
+        "Just Chatting", "Software and Game Development", "Science & Technology", "Art", "Music",
+        "Talk Shows & Podcasts", "Makers & Crafting", "IRL", "Special Events", "Co-working & Studying", "ASMR",
+        "Fitness & Health", "Food & Drink", "Travel & Outdoors", "Politics", "Sports", "Writing & Reading",
+    ]
+
+    /// Whether the channel's category is a game; nil when it isn't known.
+    public var isGamingCategory: Bool? {
+        guard let name = channel?.category?.name, !name.isEmpty else { return nil }
+        return !Self.nonGameCategories.contains(name)
+    }
+
     /// Sends the current goals, hype train and highlight again (when the overlay link comes up).
     public func publishWidgets() {
+        deck?.overlayPublisher?.publishChatLive(chatOnOverlay)
         deck?.overlayPublisher?.publishGoals(goals)
         deck?.overlayPublisher?.publishHype(hypeTrain)
     }

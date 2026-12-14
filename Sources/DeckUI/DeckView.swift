@@ -45,6 +45,7 @@ public struct DeckView: View {
             NeonBackdrop()
             VStack(spacing: 18) {
                 header
+                ForEach(store.warnings) { warningBar($0) }
                 if let offer = twitch?.presetOffer { presetOfferBar(offer) }
                 if tab == .twitch, let twitch {
                     TwitchView(twitch: twitch, deck: store, hint: hint)
@@ -83,6 +84,10 @@ public struct DeckView: View {
             }
         }
         .animation(.spring(duration: 0.3), value: store.notice)
+        .animation(.easeInOut(duration: 0.2), value: store.warnings)
+        .sheet(item: $store.preflight) { report in
+            PreflightSheet(report: report, store: store)
+        }
         .sheet(
             item: Binding(
                 get: { twitch?.sessions.justEnded }, set: { if $0 == nil { twitch?.sessions.justEnded = nil } })
@@ -163,6 +168,33 @@ public struct DeckView: View {
             .labelsHidden()
             .frame(width: twitch == nil ? 220 : 460)
         }
+    }
+
+    /// A problem that stays on screen until it clears. It never takes focus.
+    private func warningBar(_ warning: DeckWarning) -> some View {
+        let symbol: String
+        switch warning.kind {
+        case .network: symbol = "wifi.exclamationmark"
+        case .micMuted: symbol = "mic.slash.fill"
+        case .capture: symbol = "tv.slash"
+        }
+        return HStack(spacing: 12) {
+            Image(systemName: symbol).foregroundStyle(Neon.red)
+            Text(warning.title).font(Neon.body(13, weight: .bold))
+            Text(warning.detail).font(Neon.body(12)).foregroundStyle(Neon.dim).lineLimit(2)
+            Spacer()
+            if warning.kind == .micMuted {
+                Button("Unmute") { store.toggleMic() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Neon.red)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(ChamferShape(cut: 8).fill(Neon.panel))
+        .overlay(ChamferShape(cut: 8).stroke(Neon.red, lineWidth: 1.5))
+        .shadow(color: Neon.red.opacity(0.5), radius: 10)
+        .transition(.opacity)
     }
 
     private func presetOfferBar(_ preset: TwitchPreset) -> some View {
@@ -369,10 +401,14 @@ public struct DeckView: View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: "BROADCAST", accent: Neon.red)
             HoldButton(
-                title: store.stream.active ? "End stream" : "Go live",
-                subtitle: store.stream.active ? "Live for \(store.stream.timecode). Hold to stop." : "Hold to start streaming",
+                title: store.stream.active ? "End stream" : store.preflightRunning ? "Checking…" : "Go live",
+                subtitle: store.stream.active
+                    ? "Live for \(store.stream.timecode). Hold to stop."
+                    : "Hold to check, then go live",
                 symbol: "dot.radiowaves.left.and.right", accent: Neon.red, active: store.stream.active
-            ) { store.setStreaming(!store.stream.active) }
+            ) {
+                if store.stream.active { store.setStreaming(false) } else { store.goLive() }
+            }
             HoldButton(
                 title: store.record.active ? "Stop recording" : "Record",
                 subtitle: store.record.active ? "Recording \(store.record.timecode)" : "Hold to start recording",
@@ -396,5 +432,54 @@ public struct DeckView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// What the Go Live check found, with a way to fix or go live anyway.
+struct PreflightSheet: View {
+    let report: PreflightReport
+    let store: DeckStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionHeader(title: "BEFORE YOU GO LIVE", accent: Neon.yellow)
+            ForEach(report.items) { item in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: item.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(item.ok ? Neon.green : Neon.yellow)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).font(Neon.body(13, weight: .bold))
+                        if !item.detail.isEmpty {
+                            Text(item.detail).font(Neon.body(12)).foregroundStyle(Neon.dim).lineLimit(2)
+                        }
+                    }
+                    Spacer()
+                    if !item.ok {
+                        switch item.id {
+                        case "mic": Button("Unmute") { store.toggleMic() }
+                        case "capture": Button("Restart capture") { store.restartGameCapture() }
+                        default: EmptyView()
+                        }
+                    }
+                }
+            }
+            HStack {
+                Button("Cancel") { store.preflight = nil }
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Check again") {
+                    store.preflight = nil
+                    store.goLive()
+                }
+                Button("Go live anyway") { store.goLiveAnyway() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Neon.red)
+            }
+            .padding(.top, 6)
+        }
+        .padding(22)
+        .frame(width: 460)
+        .background(Neon.panel)
+        .preferredColorScheme(.dark)
     }
 }

@@ -78,6 +78,7 @@ final class AppModel {
     @ObservationIgnored let windows = WindowFinder()
     @ObservationIgnored let overlayServer = OverlayServer()
     @ObservationIgnored private var focusWatcher: FocusWatcher?
+    @ObservationIgnored private let notifier = WarningNotifier()
     @ObservationIgnored private(set) var hotkeys: HotkeyCenter?
     private(set) var failedHotkeys: [HotkeyAction] = []
     private(set) var overlayClients = 0
@@ -107,10 +108,33 @@ final class AppModel {
         store.onProgramSceneChanged = { [weak self] scene in self?.twitch.programSceneChanged(scene) }
         store.onStreamStateChanged = { [weak self] active in self?.twitch.streamStateChanged(active) }
         store.onTwitchHotkey = { [weak self] action in self?.twitch.runHotkey(action) }
+        store.onWarning = { [weak self] warning in
+            guard let self, store.settings.warningNotifications else { return }
+            notifier.post(warning)
+        }
+        if store.settings.warningNotifications { notifier.requestPermission() }
+        store.isGamingStream = { [weak self] in self?.twitch.isGamingCategory }
+        store.extraPreflight = { [weak self] in self?.twitchPreflight() ?? [] }
         twitch.start()
 
         store.start()
         AppModel.shared = self
+    }
+
+    /// The Twitch side of the Go Live check: signed in, title and category.
+    private func twitchPreflight() -> [PreflightItem] {
+        guard twitch.user != nil else {
+            return [PreflightItem(id: "twitch", title: "Twitch", ok: false, detail: "Not signed in: no chat, alerts or credits.")]
+        }
+        let title = twitch.channel?.title ?? ""
+        let category = twitch.channel?.category?.name ?? ""
+        return [
+            PreflightItem(
+                id: "title", title: "Stream title", ok: !title.isEmpty, detail: title.isEmpty ? "No title set." : title),
+            PreflightItem(
+                id: "category", title: "Category", ok: !category.isEmpty,
+                detail: category.isEmpty ? "No category set." : category),
+        ]
     }
 
     func registerHotkeys(_ bindings: [HotkeyBinding]) {
