@@ -26,6 +26,12 @@ public protocol OverlayPublishing: AnyObject {
     func publishHype(_ hype: HypeTrain)
     /// A chat message to show big on stream (or none).
     func publishHighlight(_ highlight: OverlayHighlight)
+    /// A chat message, deletion or clear for the overlays' chat.
+    func publishChat(_ event: OverlayChatEvent)
+    /// Whether NeonDeck is supplying the overlays' chat right now.
+    func publishChatLive(_ live: Bool)
+    /// When the BRB scene went live (nil when it isn't), for its timer.
+    func publishAway(since: Date?)
 }
 
 extension OverlayPublishing {
@@ -34,6 +40,9 @@ extension OverlayPublishing {
     public func publishGoals(_ goals: [TwitchGoal]) {}
     public func publishHype(_ hype: HypeTrain) {}
     public func publishHighlight(_ highlight: OverlayHighlight) {}
+    public func publishChat(_ event: OverlayChatEvent) {}
+    public func publishChatLive(_ live: Bool) {}
+    public func publishAway(since: Date?) {}
 }
 
 public enum DeckError: Error, LocalizedError, Equatable {
@@ -99,6 +108,16 @@ public final class DeckStore {
     @ObservationIgnored private var lastFrames: (render: Int, renderSkipped: Int, output: Int, outputSkipped: Int)?
     @ObservationIgnored private var statsTick = 0
     public private(set) var record = OutputStatus()
+    /// Problems that last: a struggling network, a muted mic, no game picture.
+    public private(set) var warnings: [DeckWarning] = []
+    /// The Go Live check, while it has something to show.
+    public var preflight: PreflightReport?
+    public private(set) var preflightRunning = false
+    /// When the BRB scene went live, for the overlay's "Away for" timer.
+    public private(set) var awaySince: Date?
+    @ObservationIgnored private var networkWatch = NetworkWatch()
+    @ObservationIgnored private var captureWatch = CaptureWatch()
+    @ObservationIgnored private var mutedMicWatch = MutedMicWatch()
     public private(set) var currentView: ViewTarget?
     public private(set) var busyView: ViewTarget?
     public private(set) var notice: DeckNotice?
@@ -120,6 +139,7 @@ public final class DeckStore {
         didSet {
             overlayPublisher?.publish(overlay.cleaned)
             overlayPublisher?.publishAvatar(avatar)
+            overlayPublisher?.publishAway(since: awaySince)
         }
     }
     /// Turns connection settings into an endpoint. The Mac replaces this to
@@ -127,6 +147,13 @@ public final class DeckStore {
     @ObservationIgnored public var endpointResolver: (ConnectionSettings) -> OBSEndpoint = { settings in
         OBSEndpoint(host: settings.host, port: settings.port, password: PasswordStore.read() ?? "")
     }
+    /// Called when a warning appears (for a notification).
+    @ObservationIgnored public var onWarning: ((DeckWarning) -> Void)?
+    /// Whether this stream is a gaming one (from the Twitch category); nil
+    /// when unknown. The Go Live check only wants a game picture for those.
+    @ObservationIgnored public var isGamingStream: (() -> Bool?)?
+    /// More Go Live checks from outside the deck (Twitch).
+    @ObservationIgnored public var extraPreflight: (() -> [PreflightItem])?
     /// Called when OBS starts (true) or stops (false) streaming.
     @ObservationIgnored public var onStreamStateChanged: ((Bool) -> Void)?
     @ObservationIgnored public var onHotkeysChanged: (([HotkeyBinding]) -> Void)?
@@ -204,6 +231,7 @@ public final class DeckStore {
             pollTask = nil
             stream.active = false
             record.active = false
+            warnings = []
             scheduleRetry()
         case .connecting:
             break
@@ -237,6 +265,7 @@ public final class DeckStore {
             let list = try await obs.request("GetSceneList")
             applySceneList(list["scenes"] ?? [])
             programScene = list["currentProgramSceneName"]?.string
+            updateAway()
             await refreshMutes()
             await refreshBackgroundFilter()
             await refreshDesktopDisplay()
@@ -333,6 +362,8 @@ public final class DeckStore {
         // Catches a start or stop whose event arrived late, was missed while
         // disconnected, or happened before NeonDeck opened.
         streamStateChanged(stream.active)
+        if statsTick % 2 == 1 { await watchCapture() }
+        updateWarnings()
         if let r = try? await obs.request("GetRecordStatus") {
             record = OutputStatus(
                 active: r["outputActive"]?.bool ?? false,
@@ -390,6 +421,191 @@ public final class DeckStore {
             replayBufferActive = false
             run { try await self.obs.request("StopReplayBuffer") }
         }
+    }
+
+    // MARK: - Warnings and the capture watchdog
+
+    /// The game capture's item in the live scene, if it's showing there.
+    private var liveCaptureItem: (scene: String, id: Int)? {
+        guard let scene = programScene,
+            let item = items[scene]?.first(where: { $0.source == settings.gameCaptureInput && $0.enabled })
+        else { return nil }
+        return (scene, item.id)
+    }
+
+    /// Whether the game capture has a picture. OBS reports a 0×0 source
+    /// when the capture card stops sending frames. Nil when it can't tell.
+    private func captureHasPicture(scene: String, id: Int) async -> Bool? {
+        guard
+            let r = try? await obs.request(
+                "GetSceneItemTransform", ["sceneName": .string(scene), "sceneItemId": .int(id)])
+        else { return nil }
+        return (r["sceneItemTransform"]?["sourceWidth"]?.double ?? 0) > 0
+    }
+
+    /// Restarts the game capture if it loses its picture while on screen.
+    private func watchCapture() async {
+        guard settings.captureWatchdog else { return }
+        var picture: Bool?
+        if let item = liveCaptureItem { picture = await captureHasPicture(scene: item.scene, id: item.id) }
+        let name = settings.gameCaptureInput
+        switch captureWatch.check(hasPicture: picture, at: Date()) {
+        case .none:
+            break
+        case .restart:
+            show("\(name) has no picture. Restarting it…")
+            await restartCapture()
+        case .giveUp:
+            setWarning(
+                DeckWarning(
+                    .capture, title: "\(name) has no picture",
+                    detail: "Restarting it didn't help. Check the console is on and the capture card's cables."),
+                kind: .capture)
+        case .recovered:
+            setWarning(nil, kind: .capture)
+            show("\(name) picture is back")
+        case .stopped:
+            setWarning(nil, kind: .capture)
+        }
+    }
+
+    /// Restarts the game capture now (from the Go Live check).
+    public func restartGameCapture() {
+        Task {
+            await restartCapture()
+            show("Restarted \(settings.gameCaptureInput)")
+        }
+    }
+
+    /// Re-selects the capture device, which makes OBS open it again.
+    private func restartCapture() async {
+        let name = settings.gameCaptureInput
+        guard let r = try? await obs.request("GetInputSettings", ["inputName": .string(name)]),
+            let device = r["inputSettings"]?["device"]?.string, !device.isEmpty
+        else {
+            show("Couldn't read \(name)'s device from OBS", isError: true)
+            return
+        }
+        _ = try? await obs.request(
+            "SetInputSettings", ["inputName": .string(name), "inputSettings": ["device": ""], "overlay": true])
+        try? await Task.sleep(for: .seconds(1))
+        // Always try to put the device back, even if clearing it failed.
+        do {
+            try await obs.request(
+                "SetInputSettings",
+                ["inputName": .string(name), "inputSettings": ["device": .string(device)], "overlay": true])
+        } catch {
+            show(error)
+        }
+    }
+
+    private func updateWarnings(now: Date = Date()) {
+        networkWatch.add(stream, at: now)
+        setWarning(settings.warnNetwork ? networkWatch.warning(bitrateKbps: health.bitrateKbps) : nil, kind: .network)
+        let quiet = programScene.map { settings.quietScenes.contains($0) } ?? true
+        let muted = mutedMicWatch.update(live: stream.active, muted: micMuted, quietScene: quiet, at: now)
+        let scene = programScene.map { settings.displayName(forScene: $0) } ?? "stream"
+        setWarning(
+            settings.warnMutedMic && muted
+                ? DeckWarning(.micMuted, title: "Your mic is muted", detail: "You're live on \(scene) and nobody can hear you.")
+                : nil,
+            kind: .micMuted)
+    }
+
+    private func setWarning(_ warning: DeckWarning?, kind: DeckWarning.Kind) {
+        let old = warnings.first { $0.kind == kind }
+        guard old != warning else { return }
+        warnings.removeAll { $0.kind == kind }
+        guard let warning else { return }
+        warnings.append(warning)
+        if old == nil { onWarning?(warning) }
+    }
+
+    // MARK: - Go live
+
+    /// Checks everything is ready, then switches to Starting Soon and goes
+    /// live. If something needs a look, `preflight` lists it instead.
+    public func goLive() {
+        guard !preflightRunning else { return }
+        preflightRunning = true
+        Task {
+            defer { preflightRunning = false }
+            let report = PreflightReport(items: await preflightChecks())
+            if report.problems.isEmpty {
+                startStream()
+            } else {
+                preflight = report
+            }
+        }
+    }
+
+    /// Goes live despite the problems the check found.
+    public func goLiveAnyway() {
+        preflight = nil
+        startStream()
+    }
+
+    func preflightChecks() async -> [PreflightItem] {
+        var list = [
+            PreflightItem(id: "mic", title: "Mic on", ok: !micMuted, detail: micMuted ? "Your mic is muted in OBS." : "")
+        ]
+        if isGamingStream?() == true {
+            let name = settings.gameCaptureInput
+            var picture: Bool?
+            var found = false
+            for (scene, sceneItems) in items {
+                guard let item = sceneItems.first(where: { $0.source == name }) else { continue }
+                found = true
+                picture = await captureHasPicture(scene: scene, id: item.id)
+                break
+            }
+            let detail =
+                !found
+                ? "OBS has no \"\(name)\" in the deck scenes."
+                : picture == true ? "" : "\(name) has no picture. Is the console on?"
+            list.append(PreflightItem(id: "capture", title: "Game picture", ok: picture == true, detail: detail))
+        }
+        if settings.replayWithStream {
+            list.append(
+                PreflightItem(
+                    id: "replay", title: "Replay buffer", ok: replayAvailable,
+                    detail: replayAvailable ? "" : "Turn it on in OBS: Settings → Output → Replay Buffer."))
+        }
+        return list + (extraPreflight?() ?? [])
+    }
+
+    private func startStream() {
+        let starting = settings.startingScene
+        run {
+            if self.scenesAll.contains(starting), self.programScene != starting {
+                try await self.obs.request("SetCurrentProgramScene", ["sceneName": .string(starting)])
+            }
+            try await self.obs.request("StartStream")
+        }
+    }
+
+    // MARK: - Overlays
+
+    /// Reloads every browser source in OBS (the overlays pick up changes to
+    /// their files). Chat and the BRB timer carry on from NeonDeck.
+    public func reloadOverlays() {
+        run {
+            let list = try await self.obs.request("GetInputList", ["inputKind": "browser_source"])
+            let names = (list["inputs"]?.array ?? []).compactMap { $0["inputName"]?.string }
+            for name in names {
+                try await self.obs.request(
+                    "PressInputPropertiesButton", ["inputName": .string(name), "propertyName": "refreshnocache"])
+            }
+            self.show("Reloaded \(names.count) overlays")
+        }
+    }
+
+    /// Starts the BRB timer when BRB goes live and stops it when it ends.
+    private func updateAway() {
+        let onBRB = programScene == settings.brbScene
+        guard onBRB != (awaySince != nil) else { return }
+        awaySince = onBRB ? Date() : nil
+        overlayPublisher?.publishAway(since: awaySince)
     }
 
     // MARK: - Instant replay
@@ -461,6 +677,7 @@ public final class DeckStore {
         switch event.type {
         case "CurrentProgramSceneChanged":
             programScene = d["sceneName"]?.string
+            updateAway()
             if programScene != settings.replayScene { replayRequestedAt = nil }
             // Switched away from the replay by hand: it's over.
             if replayPlaying, programScene != settings.replayScene {

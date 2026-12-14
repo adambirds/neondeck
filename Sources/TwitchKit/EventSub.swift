@@ -6,6 +6,8 @@ public enum EventSubEvent: Sendable, Equatable {
     case chat(ChatMessage)
     case alert(TwitchAlert)
     case messageDeleted(id: String)
+    /// A ban or timeout removed this user's messages.
+    case userMessagesCleared(userID: String)
     case chatCleared
     case hypeTrain(HypeTrain)
     case goal(TwitchGoal, ended: Bool)
@@ -34,6 +36,7 @@ public enum EventSubSubscriptions {
             ("channel.chat.message", "1", chat, "user:read:chat"),
             ("channel.chat.message_delete", "1", chat, "user:read:chat"),
             ("channel.chat.clear", "1", chat, "user:read:chat"),
+            ("channel.chat.clear_user_messages", "1", chat, "user:read:chat"),
             (
                 "channel.follow", "2", ["broadcaster_user_id": userID, "moderator_user_id": userID],
                 "moderator:read:followers"
@@ -114,6 +117,8 @@ public enum EventSubParser {
             return e["message_id"]?.string.map { .messageDeleted(id: $0) }
         case "channel.chat.clear":
             return .chatCleared
+        case "channel.chat.clear_user_messages":
+            return e["target_user_id"]?.string.map { .userMessagesCleared(userID: $0) }
         case "channel.follow":
             return .alert(TwitchAlert(kind: .follow, user: name(), date: now))
         case "channel.subscribe":

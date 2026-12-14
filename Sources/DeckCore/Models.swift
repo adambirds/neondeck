@@ -43,6 +43,19 @@ public struct DeckSettings: Codable, Sendable, Equatable {
     public var scenePrefix = "CAGWA | "
     public var codingScene = "CAGWA | Coding"
     public var brbScene = "CAGWA | BRB"
+    /// Going live starts on this scene.
+    public var startingScene = "CAGWA | Starting Soon"
+    public var endingScene = "CAGWA | Ending"
+    /// The game capture (capture card) the watchdog and Go Live check watch.
+    public var gameCaptureInput = "PS5 Capture"
+    /// Restart the game capture when it loses its picture on screen.
+    public var captureWatchdog = true
+    /// Warn when the network drops frames or is congested.
+    public var warnNetwork = true
+    /// Warn when the mic stays muted while live (not on quiet scenes).
+    public var warnMutedMic = true
+    /// Also show warnings as macOS notifications (they never take focus).
+    public var warningNotifications = true
     public var micInput = "Mic/Aux"
     public var gameAudioInput = "PS5 Audio"
     public var webcamSource = "Webcam"
@@ -92,6 +105,9 @@ public struct DeckSettings: Codable, Sendable, Equatable {
         scene.hasPrefix(scenePrefix) ? String(scene.dropFirst(scenePrefix.count)) : scene
     }
 
+    /// Scenes where a muted mic is expected.
+    public var quietScenes: Set<String> { [startingScene, brbScene, endingScene, replayScene] }
+
     /// Capture inputs NeonDeck shows and hides in the Coding scene.
     public var captureSources: [String] { [desktopSource] + apps.map(\.inputName) }
 
@@ -114,6 +130,14 @@ public struct DeckSettings: Codable, Sendable, Equatable {
         scenePrefix = try c.decodeIfPresent(String.self, forKey: .scenePrefix) ?? d.scenePrefix
         codingScene = try c.decodeIfPresent(String.self, forKey: .codingScene) ?? d.codingScene
         brbScene = try c.decodeIfPresent(String.self, forKey: .brbScene) ?? d.brbScene
+        startingScene = try c.decodeIfPresent(String.self, forKey: .startingScene) ?? d.startingScene
+        endingScene = try c.decodeIfPresent(String.self, forKey: .endingScene) ?? d.endingScene
+        gameCaptureInput = try c.decodeIfPresent(String.self, forKey: .gameCaptureInput) ?? d.gameCaptureInput
+        captureWatchdog = try c.decodeIfPresent(Bool.self, forKey: .captureWatchdog) ?? d.captureWatchdog
+        warnNetwork = try c.decodeIfPresent(Bool.self, forKey: .warnNetwork) ?? d.warnNetwork
+        warnMutedMic = try c.decodeIfPresent(Bool.self, forKey: .warnMutedMic) ?? d.warnMutedMic
+        warningNotifications =
+            try c.decodeIfPresent(Bool.self, forKey: .warningNotifications) ?? d.warningNotifications
         micInput = try c.decodeIfPresent(String.self, forKey: .micInput) ?? d.micInput
         gameAudioInput = try c.decodeIfPresent(String.self, forKey: .gameAudioInput) ?? d.gameAudioInput
         webcamSource = try c.decodeIfPresent(String.self, forKey: .webcamSource) ?? d.webcamSource

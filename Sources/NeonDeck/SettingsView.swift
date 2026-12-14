@@ -526,8 +526,14 @@ struct SourcesSettingsView: View {
                 TextField("Deck scenes start with", text: $draft.scenePrefix)
                 TextField("Coding scene", text: $draft.codingScene)
                 TextField("Panic / BRB scene", text: $draft.brbScene)
+                TextField("Starting Soon scene", text: $draft.startingScene)
+                TextField("Ending scene", text: $draft.endingScene)
             } header: {
                 Text("Scenes")
+            } footer: {
+                Text("Go live starts on the Starting Soon scene. A muted mic is fine on Starting Soon, BRB, Ending and the replay scene.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section {
                 TextField("Mic input", text: $draft.micInput)
@@ -537,8 +543,23 @@ struct SourcesSettingsView: View {
                 TextField("Full desktop capture", text: $draft.desktopSource)
                 TextField("Avatar overlay", text: $draft.avatarSource)
                 TextField("Camera background", text: $draft.cameraBackgroundSource)
+                TextField("Game capture", text: $draft.gameCaptureInput)
             } header: {
                 Text("Sources")
+            }
+            Section {
+                Toggle("Restart the game capture when it loses its picture", isOn: $draft.captureWatchdog)
+                Toggle("Warn when the network drops frames", isOn: $draft.warnNetwork)
+                Toggle("Warn when the mic stays muted while live", isOn: $draft.warnMutedMic)
+                Toggle("Also show warnings as notifications", isOn: $draft.warningNotifications)
+            } header: {
+                Text("Warnings")
+            } footer: {
+                Text(
+                    "Warnings show in a strip at the top of the deck until they clear. Notifications are silent and never take focus, but a full-desktop capture shows them on stream."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             Section {
                 TextField("Replay scene", text: $draft.replayScene)
@@ -559,6 +580,13 @@ struct SourcesSettingsView: View {
                     s.scenePrefix = draft.scenePrefix
                     s.codingScene = draft.codingScene
                     s.brbScene = draft.brbScene
+                    s.startingScene = draft.startingScene
+                    s.endingScene = draft.endingScene
+                    s.gameCaptureInput = draft.gameCaptureInput
+                    s.captureWatchdog = draft.captureWatchdog
+                    s.warnNetwork = draft.warnNetwork
+                    s.warnMutedMic = draft.warnMutedMic
+                    s.warningNotifications = draft.warningNotifications
                     s.micInput = draft.micInput
                     s.gameAudioInput = draft.gameAudioInput
                     s.webcamSource = draft.webcamSource

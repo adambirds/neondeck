@@ -21,10 +21,15 @@ OBS over obs-websocket v5 and sits on a spare monitor.
   ([obs-backgroundremoval](https://github.com/royshil/obs-backgroundremoval)
   filter, named `Background Removal`) on or off; the tile only appears when
   the webcam has that filter.
-- **Broadcast**: Go live, End stream and Record are press-and-hold. Panic
-  cuts to BRB and mutes the mic.
+- **Broadcast**: Go live, End stream and Record are press-and-hold. Go live
+  checks everything first, then starts on Starting Soon. Panic cuts to BRB
+  and mutes the mic. See [Going live](#going-live).
+- **Warnings** for a struggling network, a mic left muted and a game
+  capture that lost its picture (restarted for you). See
+  [Warnings and the capture watchdog](#warnings-and-the-capture-watchdog).
 - **Overlay text**: edit the topic, now building, now playing, next stream
   and ticker, then **Push live** (⌘↩). The overlays update without a refresh.
+  **Reload overlays** refreshes every browser source in OBS.
 - **Twitch**: edit the stream title, category and tags (and content
   labels), save **presets** to switch in one click or hotkey (optionally
   offered when OBS changes scene), see viewers, followers and goal progress,
@@ -141,6 +146,11 @@ only). The CAGWA overlays' `common.js` connects to it and applies
 `{"type":"overlay","data":{...}}` messages to their `data-cfg` text and the
 ticker. Without NeonDeck running, the overlays fall back to `config.js`.
 
+The same link carries chat (see [Chat and alerts](#chat-and-alerts)) and
+the BRB scene's start time (`{"type":"away","data":{"since":...}}`), so
+reloading the BRB overlay doesn't reset its "Away for" timer. **Reload
+overlays** on the Overlay text tab refreshes every browser source in OBS.
+
 ## Avatar
 
 The avatar is `avatar.html` in the overlays, an OBS browser source named
@@ -201,6 +211,13 @@ Once signed in, NeonDeck connects to Twitch EventSub and gets:
   a box to reply. New messages play a sound (Settings → Twitch picks it, or
   turns it off). Your own messages stay quiet. If OBS captures your Mac's
   desktop audio, viewers hear the sound too.
+- **Chat on stream**: the overlays' chat panels take chat from NeonDeck
+  over the live link instead of their own anonymous connection to Twitch.
+  NeonDeck keeps the last 40 messages and sends them to each page as it
+  loads, so a scene that just came on (or a reloaded overlay) shows the
+  conversation straight away. Deleted messages, timeouts and bans disappear
+  from the overlays too. If NeonDeck isn't running or signed in, the
+  overlays read chat from Twitch themselves.
 - **Who's in chat**, refreshed every 30 seconds.
 - **Alerts** for follows, subs, resubs, gifted subs, cheers and raids. They
   show in the chat feed and go to the overlays' `alerts.html` over the live
@@ -235,6 +252,40 @@ file, and Panic or a scene switch cancels a replay that's still saving.
 NeonDeck starts the replay buffer when the stream starts (or when it opens
 mid-stream) and stops it after.
 Turn the buffer on once in OBS: Settings → Output → Replay Buffer.
+
+## Going live
+
+Holding **Go live** first checks:
+
+- the mic isn't muted,
+- the game capture (`PS5 Capture`) has a picture, but only when the Twitch
+  category is a game (not Just Chatting, Software and Game Development and
+  other non-game categories),
+- OBS's replay buffer is turned on (with **Run the replay buffer while
+  live** set),
+- you're signed in to Twitch with a title and category.
+
+If everything passes, NeonDeck switches to Starting Soon and starts the
+stream. Otherwise it lists what needs a look, with buttons to unmute or
+restart the capture, and **Go live anyway**.
+
+## Warnings and the capture watchdog
+
+Problems that last show in a red strip at the top of the deck until they
+clear, and as silent macOS notifications (Settings → OBS names → Warnings
+turns each one off). Neither takes focus from the game or the app in front.
+A full-desktop capture does show notifications on stream.
+
+- **Network struggling**: 2% or more of frames dropped, or congestion
+  averaging 40% or more, over the last 30 seconds. It suggests a bitrate
+  about a quarter lower.
+- **Mic muted**: muted for 30 seconds while live, except on Starting Soon,
+  BRB, Ending and the replay scene.
+- **Game capture has no picture**: when the game capture is in the live
+  scene and OBS reports it as 0×0 (the capture card stopped sending frames)
+  for about 6 seconds, NeonDeck restarts it by selecting its device again.
+  After two restarts that don't help, it warns until the picture is back.
+  A frozen or black picture isn't detected, only a missing one.
 
 ## Streams, credits and history
 

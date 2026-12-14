@@ -210,6 +210,10 @@ private func body(_ request: URLRequest) -> String {
         #expect(
             EventSubParser.parse(notification("channel.chat.clear", "{}"))
                 == .notification(messageID: "m1", event: .chatCleared))
+        #expect(
+            EventSubParser.parse(
+                notification("channel.chat.clear_user_messages", #"{"target_user_id":"42","target_user_login":"spam"}"#))
+                == .notification(messageID: "m1", event: .userMessagesCleared(userID: "42")))
     }
 
     @Test func subscriptionsCoverChatAndAlerts() {
