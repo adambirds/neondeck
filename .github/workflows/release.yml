@@ -14,8 +14,8 @@ permissions:
 
 jobs:
   release:
-    # Shared workflow, pinned to a reviewed commit.
-    uses: adb-software-solutions/github-actions-workflows/.github/workflows/macos-app-release.yml@d05cd57fe0b5519e6d5ad658dbd44ca9c172e4b4
+    # Shared workflow.
+    uses: adb-software-solutions/github-actions-workflows/.github/workflows/macos-app-release.yml@v1
     with:
       app-name: NeonDeck
       app-path: dist/NeonDeck.app
